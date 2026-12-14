@@ -1,0 +1,23 @@
+# Environment secrets
+.env
+.env.local
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# Editor / OS artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# NOTE: Do NOT ignore job_agent.db or locations.csv.
+# job_agent.db persists deduplication history across GitHub Actions runs.
+# locations.csv acts as the tracked fallback and template for target geographies.
