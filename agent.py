@@ -1254,7 +1254,7 @@ def send_newsletter_email(
             qualifying = get_consolidated_relevant_jobs(db_path=db_path)
             consolidated_mode = True
             logger.info(
-                "Zero net-new Green/Orange (>=70%) roles found today. "
+                "Zero net-new Green/Orange (>=70%%) roles found today. "
                 "Sending consolidated summary of %d open relevant roles from %s.",
                 len(qualifying),
                 db_path.name,
