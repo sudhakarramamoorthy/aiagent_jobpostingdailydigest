@@ -1,6 +1,6 @@
 # Daily Executive IT Leadership Job Digest Agent
 
-A zero-cost, automated Python 3.11+ AI agent that scouts live web job postings daily for senior IT leadership roles (**Director, Senior Director, Head of IT, Group CIO, CIO**), evaluates and scores them using free-tier **Gemini 3.5 Flash** (`google-genai`), deduplicates against a tracked SQLite history (`job_agent.db`), reads target cities dynamically from a published Google Sheet (with local `locations.csv` fallback), and emails a mobile-responsive HTML executive brief every morning at **8:00 AM IST**.
+A zero-cost, automated Python 3.11+ AI agent that scouts live web job postings daily for senior IT leadership roles (**Director, Senior Director, Head of IT, Group CIO, CIO**), evaluates and scores them using free-tier **Gemini 3.5 Flash** (`google-genai`), deduplicates against a tracked SQLite history (`job_agent.db`), reads target cities dynamically from a published Google Sheet (with local `locations.csv` fallback), and emails a mobile-responsive HTML executive brief every morning at **7:45 AM IST**.
 
 ---
 
@@ -13,7 +13,7 @@ A zero-cost, automated Python 3.11+ AI agent that scouts live web job postings d
 | **Dynamic Locations** | Published Google Sheet CSV (`LOCATIONS_SHEET_URL`) with automatic fallback to `locations.csv` |
 | **Deduplication Memory** | Local SQLite database (`job_agent.db`) keyed on normalized `organization + title + city` |
 | **Email Delivery** | Gmail SMTP SSL (`smtp.gmail.com:465`) delivering a responsive HTML + plain-text digest |
-| **Daily Scheduler** | GitHub Actions cron (`17 2 * * *` = `7:47 AM IST` off-peak slot for reliable ~8:00 AM IST delivery) + automatic commit/push of `job_agent.db` |
+| **Daily Scheduler** | GitHub Actions cron (`15 2 * * *` = `7:45 AM IST`) + automatic commit/push of `job_agent.db` |
 
 ### Automated 4-Tier Flagging
 
@@ -93,7 +93,7 @@ python agent.py
 .
 ├── .github/
 │   └── workflows/
-│       └── daily_digest.yml   # Daily 8:00 AM IST cron + job_agent.db auto-commit
+│       └── daily_digest.yml   # Daily 7:45 AM IST cron + job_agent.db auto-commit
 ├── .env.example               # Environment variable template
 ├── .gitignore                 # Ignores .env/.venv; intentionally tracks job_agent.db & locations.csv
 ├── README.md                  # Setup and usage documentation

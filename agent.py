@@ -4,7 +4,7 @@
 Scouts live web job postings from the last 7 days across active target geographies
 at zero cost, evaluates and flags them using Gemini (free tier) against an executive
 retail & enterprise applications profile, deduplicates via SQLite, and emails a
-responsive HTML digest every morning at 8:00 AM IST.
+responsive HTML digest every morning at 7:45 AM IST.
 """
 
 from __future__ import annotations
@@ -1112,7 +1112,7 @@ def build_newsletter_html(
           <tr>
             <td style="background-color:#0f172a;padding:26px 24px;color:#ffffff;">
               <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#94a3b8;margin-bottom:6px;">
-                Daily Executive IT Leadership Brief &bull; 8:00 AM IST
+                Daily Executive IT Leadership Brief &bull; 7:45 AM IST
               </div>
               <h1 style="margin:0 0 10px 0;font-size:22px;font-weight:700;line-height:1.25;color:#ffffff;">
                 Director, Head of IT &amp; CIO Job Digest

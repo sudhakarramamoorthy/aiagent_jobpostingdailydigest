@@ -2,9 +2,8 @@ name: Daily Executive IT Leadership Job Digest
 
 on:
   schedule:
-    # Off-peak 02:17 UTC (07:47 AM IST) avoids GitHub Actions :00/:30 queue congestion
-    # so the digest lands reliably around 08:00 AM IST daily.
-    - cron: '17 2 * * *'
+    # Runs daily at 02:15 UTC (07:45 AM IST)
+    - cron: '15 2 * * *'
   workflow_dispatch:
 
 permissions:
