@@ -283,6 +283,78 @@ def get_seen_job_keys(db_path: Path = DEFAULT_DB_PATH) -> set[str]:
         conn.close()
 
 
+def get_consolidated_relevant_jobs(
+    db_path: Path = DEFAULT_DB_PATH,
+    lookback_days: int | None = None,
+) -> list[dict[str, Any]]:
+    """Return all relevant (>=70%) open roles stored in SQLite for consolidated fallback digests."""
+    if not db_path.exists():
+        return []
+
+    if lookback_days is None:
+        try:
+            lookback_days = int(os.getenv("CONSOLIDATED_LOOKBACK_DAYS", "14"))
+        except ValueError:
+            lookback_days = 14
+
+    conn = init_db(db_path)
+    try:
+        if lookback_days > 0:
+            cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=lookback_days)).isoformat(timespec="seconds")
+            rows = conn.execute(
+                """
+                SELECT job_key, title, organization, region, city,
+                       match_score, flag, reason, salary_inr, tax_rate,
+                       apply_url, created_at
+                FROM seen_jobs
+                WHERE match_score >= 70 AND created_at >= ?
+                ORDER BY match_score DESC, created_at DESC, organization ASC
+                """,
+                (cutoff_iso,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT job_key, title, organization, region, city,
+                       match_score, flag, reason, salary_inr, tax_rate,
+                       apply_url, created_at
+                FROM seen_jobs
+                WHERE match_score >= 70
+                ORDER BY match_score DESC, created_at DESC, organization ASC
+                """
+            ).fetchall()
+    finally:
+        conn.close()
+
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        created_raw = str(row["created_at"] or "")
+        try:
+            dt = datetime.fromisoformat(created_raw).astimezone(IST)
+            freshness_label = f"First seen {dt.strftime('%d %b %Y')}"
+        except ValueError:
+            freshness_label = "Previously scouted"
+
+        results.append(
+            {
+                "job_key": row["job_key"],
+                "title": row["title"],
+                "organization": row["organization"],
+                "region": row["region"],
+                "city": row["city"],
+                "match_score": int(row["match_score"]),
+                "flag": row["flag"],
+                "reason": row["reason"],
+                "salary_inr": row["salary_inr"],
+                "tax_rate": row["tax_rate"],
+                "apply_url": row["apply_url"],
+                "created_at": created_raw,
+                "posted_freshness": freshness_label,
+            }
+        )
+    return results
+
+
 def _normalize_key_part(value: str) -> str:
     """Normalize text for deterministic deduplication keys."""
     cleaned = re.sub(r"[^a-z0-9]+", " ", (value or "").lower()).strip()
@@ -953,8 +1025,9 @@ def build_newsletter_html(
     delta_jobs: list[dict[str, Any]],
     active_locations: dict[str, list[str]],
     digest_date: datetime | None = None,
+    is_consolidated: bool = False,
 ) -> str:
-    """Render the complete executive HTML newsletter for net-new >=70% roles."""
+    """Render the complete executive HTML newsletter for net-new or consolidated >=70% roles."""
     now_ist = digest_date or datetime.now(IST)
     date_label = now_ist.strftime("%A, %d %b %Y")
     green_jobs = [j for j in delta_jobs if int(j.get("match_score", 0)) > 85]
@@ -967,10 +1040,14 @@ def build_newsletter_html(
             for job in green_jobs
         )
     else:
+        empty_green_msg = (
+            "No consolidated Green Flag (&gt;85%) open roles on file."
+            if is_consolidated
+            else "No net-new Green Flag (&gt;85%) roles detected today."
+        )
         green_cards = (
             '<div style="padding:14px 16px;background-color:#f8fafc;border:1px dashed #cbd5e1;'
-            'border-radius:8px;font-size:13px;color:#64748b;margin-bottom:16px;">'
-            "No net-new Green Flag (&gt;85%) roles detected today.</div>"
+            f'border-radius:8px;font-size:13px;color:#64748b;margin-bottom:16px;">{empty_green_msg}</div>'
         )
 
     if orange_jobs:
@@ -979,11 +1056,43 @@ def build_newsletter_html(
             for job in orange_jobs
         )
     else:
+        empty_orange_msg = (
+            "No consolidated Orange Flag (70%&ndash;85%) open roles on file."
+            if is_consolidated
+            else "No net-new Orange Flag (70%&ndash;85%) roles detected today."
+        )
         orange_cards = (
             '<div style="padding:14px 16px;background-color:#f8fafc;border:1px dashed #cbd5e1;'
-            'border-radius:8px;font-size:13px;color:#64748b;margin-bottom:16px;">'
-            "No net-new Orange Flag (70%&ndash;85%) roles detected today.</div>"
+            f'border-radius:8px;font-size:13px;color:#64748b;margin-bottom:16px;">{empty_orange_msg}</div>'
         )
+
+    if is_consolidated:
+        header_summary_html = (
+            f'{html.escape(date_label)} &nbsp;&bull;&nbsp; '
+            f'<strong style="color:#fde68a;">0 New Roles Today</strong> &nbsp;&bull;&nbsp; '
+            f'Consolidated Open Roles: <strong style="color:#ffffff;">{total_count}</strong> '
+            f'({len(green_jobs)} Green &middot; {len(orange_jobs)} Orange)'
+        )
+        consolidated_banner_html = (
+            '<div style="margin:0 0 20px 0;padding:14px 16px;background-color:#eff6ff;'
+            'border:1px solid #bfdbfe;border-left:5px solid #2563eb;border-radius:8px;">'
+            '<div style="font-size:14px;font-weight:700;color:#1e3a8a;margin-bottom:4px;">'
+            '&#8505;&#65039; Daily Status Note: 0 New Roles Posted Today'
+            "</div>"
+            '<div style="font-size:13px;line-height:1.5;color:#1e40af;">'
+            "No net-new executive IT leadership roles (&ge;70% match) were posted since the last digest. "
+            f"Hence sharing the consolidated summary of <strong>{total_count} open relevant "
+            f'role{"s" if total_count != 1 else ""}</strong> previously identified across your active target hubs.'
+            "</div>"
+            "</div>"
+        )
+    else:
+        header_summary_html = (
+            f'{html.escape(date_label)} &nbsp;&bull;&nbsp; '
+            f'<strong style="color:#ffffff;">{total_count} Net-New Role{"s" if total_count != 1 else ""} (&ge;70% Fit)</strong> '
+            f'&nbsp;({len(green_jobs)} Green &middot; {len(orange_jobs)} Orange)'
+        )
+        consolidated_banner_html = ""
 
     locations_summary = html.escape(format_locations_inline(active_locations))
 
@@ -1009,9 +1118,7 @@ def build_newsletter_html(
                 Director, Head of IT &amp; CIO Job Digest
               </h1>
               <div style="font-size:13px;color:#cbd5e1;">
-                {html.escape(date_label)} &nbsp;&bull;&nbsp;
-                <strong style="color:#ffffff;">{total_count} Net-New Role{"s" if total_count != 1 else ""} (&ge;70% Fit)</strong>
-                &nbsp;({len(green_jobs)} Green &middot; {len(orange_jobs)} Orange)
+                {header_summary_html}
               </div>
             </td>
           </tr>
@@ -1019,6 +1126,7 @@ def build_newsletter_html(
           <!-- Main Body -->
           <tr>
             <td style="padding:24px;">
+              {consolidated_banner_html}
               <!-- Section 1: Green Flag -->
               <div style="font-size:16px;font-weight:700;color:#14532d;margin:0 0 4px 0;">
                 &#128994; Green Flag Matches &mdash; Above 85%
@@ -1062,6 +1170,7 @@ def build_newsletter_plaintext(
     delta_jobs: list[dict[str, Any]],
     active_locations: dict[str, list[str]],
     digest_date: datetime | None = None,
+    is_consolidated: bool = False,
 ) -> str:
     """Build a clean plain-text fallback version of the executive digest."""
     now_ist = digest_date or datetime.now(IST)
@@ -1070,17 +1179,27 @@ def build_newsletter_plaintext(
 
     lines = [
         f"Executive IT Leadership Daily Job Digest — {now_ist.strftime('%A, %d %b %Y')}",
-        f"Net-New Roles (>=70%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)",
-        "",
-        "=== GREEN FLAG MATCHES (ABOVE 85%) ===",
     ]
+    if is_consolidated:
+        lines.extend(
+            [
+                "NOTE: 0 new relevant roles (>=70%) were posted today; hence sharing the consolidated summary of open relevant roles.",
+                f"Consolidated Open Roles (>=70%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)",
+            ]
+        )
+    else:
+        lines.append(
+            f"Net-New Roles (>=70%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)"
+        )
+
+    lines.extend(["", "=== GREEN FLAG MATCHES (ABOVE 85%) ==="])
     if not green_jobs:
-        lines.append("None today.")
+        lines.append("None on file." if is_consolidated else "None today.")
     for job in green_jobs:
         lines.extend(
             [
                 f"- [{job['match_score']}%] {job['title']} | {job['organization']}",
-                f"  Location: {job['city']}, {job['region']} | Freshness: {job.get('posted_freshness', 'Last 7 days')}",
+                f"  Location: {job['city']}, {job['region']} | Status: {job.get('posted_freshness', 'Last 7 days')}",
                 f"  Comp: {job['salary_inr']} | Eff. Tax: {job['tax_rate']}",
                 f"  Fit: {job['reason']}",
                 f"  Apply: {job['apply_url']}",
@@ -1090,12 +1209,12 @@ def build_newsletter_plaintext(
 
     lines.append("=== ORANGE FLAG MATCHES (70% TO 85%) ===")
     if not orange_jobs:
-        lines.append("None today.")
+        lines.append("None on file." if is_consolidated else "None today.")
     for job in orange_jobs:
         lines.extend(
             [
                 f"- [{job['match_score']}%] {job['title']} | {job['organization']}",
-                f"  Location: {job['city']}, {job['region']} | Freshness: {job.get('posted_freshness', 'Last 7 days')}",
+                f"  Location: {job['city']}, {job['region']} | Status: {job.get('posted_freshness', 'Last 7 days')}",
                 f"  Comp: {job['salary_inr']} | Eff. Tax: {job['tax_rate']}",
                 f"  Fit: {job['reason']}",
                 f"  Apply: {job['apply_url']}",
@@ -1118,15 +1237,31 @@ def send_newsletter_email(
     active_locations: dict[str, list[str]],
     gmail_user: str | None = None,
     gmail_app_password: str | None = None,
+    db_path: Path | None = None,
+    is_consolidated: bool = False,
 ) -> bool:
     """Send the formatted HTML newsletter via Gmail SMTP SSL (port 465).
 
-    Skips sending and returns False if zero net-new Green/Orange roles are found.
+    If zero net-new Green/Orange roles are found today and db_path is provided,
+    automatically loads previously saved relevant (>=70%) open roles from SQLite
+    and sends a consolidated summary with a "0 new roles posted today" note.
     """
     qualifying = [j for j in delta_jobs if int(j.get("match_score", 0)) >= 70]
-    if not qualifying:
-        logger.info("Zero net-new Green/Orange (>=70%) roles found today. Skipping email delivery.")
-        return False
+    consolidated_mode = is_consolidated
+
+    if not qualifying and not consolidated_mode:
+        if db_path is not None:
+            qualifying = get_consolidated_relevant_jobs(db_path=db_path)
+            consolidated_mode = True
+            logger.info(
+                "Zero net-new Green/Orange (>=70%) roles found today. "
+                "Sending consolidated summary of %d open relevant roles from %s.",
+                len(qualifying),
+                db_path.name,
+            )
+        else:
+            logger.info("Zero net-new Green/Orange (>=70%) roles found today. Skipping email delivery.")
+            return False
 
     sender = (gmail_user or os.getenv("GMAIL_USER", "")).strip()
     app_password = re.sub(r"\s+", "", gmail_app_password or os.getenv("GMAIL_APP_PASSWORD", ""))
@@ -1137,24 +1272,40 @@ def send_newsletter_email(
     green_count = sum(1 for j in qualifying if int(j.get("match_score", 0)) > 85)
     orange_count = len(qualifying) - green_count
 
-    subject = (
-        f"IT Leadership Job Digest ({now_ist.strftime('%d %b %Y')}): "
-        f"{len(qualifying)} New Role{'s' if len(qualifying) != 1 else ''} "
-        f"[{green_count} Green, {orange_count} Orange]"
-    )
+    if consolidated_mode:
+        subject = (
+            f"IT Leadership Job Digest ({now_ist.strftime('%d %b %Y')}): "
+            f"0 New Roles — {len(qualifying)} Consolidated Open Role{'s' if len(qualifying) != 1 else ''} "
+            f"[{green_count} Green, {orange_count} Orange]"
+        )
+    else:
+        subject = (
+            f"IT Leadership Job Digest ({now_ist.strftime('%d %b %Y')}): "
+            f"{len(qualifying)} New Role{'s' if len(qualifying) != 1 else ''} "
+            f"[{green_count} Green, {orange_count} Orange]"
+        )
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = f"Executive Job Digest Agent <{sender}>"
     msg["To"] = sender
 
-    plain_body = build_newsletter_plaintext(qualifying, active_locations, digest_date=now_ist)
-    html_body = build_newsletter_html(qualifying, active_locations, digest_date=now_ist)
+    plain_body = build_newsletter_plaintext(
+        qualifying, active_locations, digest_date=now_ist, is_consolidated=consolidated_mode
+    )
+    html_body = build_newsletter_html(
+        qualifying, active_locations, digest_date=now_ist, is_consolidated=consolidated_mode
+    )
 
     msg.attach(MIMEText(plain_body, "plain", "utf-8"))
     msg.attach(MIMEText(html_body, "html", "utf-8"))
 
-    logger.info("Sending HTML digest (%d roles) to %s via Gmail SMTP SSL...", len(qualifying), sender)
+    logger.info(
+        "Sending %s HTML digest (%d roles) to %s via Gmail SMTP SSL...",
+        "consolidated" if consolidated_mode else "net-new",
+        len(qualifying),
+        sender,
+    )
     with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30) as server:
         server.login(sender, app_password)
         server.sendmail(sender, [sender], msg.as_string())
@@ -1192,7 +1343,7 @@ def main() -> None:
         stats["new_red"],
     )
 
-    send_newsletter_email(delta_jobs, active_locations)
+    send_newsletter_email(delta_jobs, active_locations, db_path=DEFAULT_DB_PATH)
     logger.info("Daily run complete.")
 
 

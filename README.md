@@ -13,7 +13,7 @@ A zero-cost, automated Python 3.11+ AI agent that scouts live web job postings d
 | **Dynamic Locations** | Published Google Sheet CSV (`LOCATIONS_SHEET_URL`) with automatic fallback to `locations.csv` |
 | **Deduplication Memory** | Local SQLite database (`job_agent.db`) keyed on normalized `organization + title + city` |
 | **Email Delivery** | Gmail SMTP SSL (`smtp.gmail.com:465`) delivering a responsive HTML + plain-text digest |
-| **Daily Scheduler** | GitHub Actions cron (`30 2 * * *` = `8:00 AM IST`) + automatic commit/push of `job_agent.db` |
+| **Daily Scheduler** | GitHub Actions cron (`17 2 * * *` = `7:47 AM IST` off-peak slot for reliable ~8:00 AM IST delivery) + automatic commit/push of `job_agent.db` |
 
 ### Automated 4-Tier Flagging
 
@@ -24,7 +24,7 @@ A zero-cost, automated Python 3.11+ AI agent that scouts live web job postings d
 | ⚪ **GREY** | `40 – 69` | Borderline scope, adjacent industry, or partial domain fit | Suppressed from email; saved to `job_agent.db` |
 | 🔴 **RED** | `0 – 39` | Hands-on infra/EUC heavy, Manager/Associate Director seniority, or mandatory non-English fluency | Suppressed from email; saved to `job_agent.db` |
 
-> If zero net-new Green or Orange roles are discovered on a given day, the agent skips sending an email.
+> If zero net-new Green or Orange roles are discovered on a given day, the agent automatically sends a **Consolidated Open Roles** summary of all previously saved relevant (`>=70%`) roles from the last 14 days, headed by a clear *"0 New Roles Posted Today"* status note.
 
 ---
 
