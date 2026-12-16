@@ -13,7 +13,7 @@ A zero-cost, automated Python 3.11+ AI agent that scouts live web job postings d
 | **Dynamic Locations** | Published Google Sheet CSV (`LOCATIONS_SHEET_URL`) with automatic fallback to `locations.csv` |
 | **Deduplication Memory** | Local SQLite database (`job_agent.db`) keyed on normalized `organization + title + city` |
 | **Email Delivery** | Gmail SMTP SSL (`smtp.gmail.com:465`) delivering a responsive HTML + plain-text digest |
-| **Daily Scheduler** | GitHub Actions cron (`15 2 * * *` = `7:45 AM IST`) + automatic commit/push of `job_agent.db` |
+| **Daily Scheduler** | Free `cron-job.org` daily trigger (`07:45 AM IST`, `Asia/Kolkata`) calling GitHub Actions `workflow_dispatch` + automatic commit/push of `job_agent.db` |
 
 ### Automated 4-Tier Flagging
 

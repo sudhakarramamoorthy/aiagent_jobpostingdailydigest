@@ -1,9 +1,8 @@
 name: Daily Executive IT Leadership Job Digest
 
 on:
-  schedule:
-    # Runs daily at 02:15 UTC (07:45 AM IST)
-    - cron: '15 2 * * *'
+  # Triggered reliably every day at 07:45 AM IST via cron-job.org -> GitHub workflow_dispatch API
+  # (and available for on-demand manual runs in the GitHub Actions UI).
   workflow_dispatch:
 
 permissions:
