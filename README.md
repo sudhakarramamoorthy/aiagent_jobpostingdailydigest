@@ -19,6 +19,18 @@ A zero-cost, automated Python 3.11+ AI agent driven by **separate per-criteria E
 
 ---
 
+## Local Web Configuration Studio (`web_app.py` + `ui/index.html`)
+
+Manage all criteria files (`config/Job_Digest_Criteria#1.xlsx`, `#2.xlsx`, `#3.xlsx`, …), browse your live SQLite job tracker (`Active` / `About to Expire` / `Expired`), download Excel files, run any digest on demand, and push updated configs to GitHub for the 7:45 AM IST cron in one click:
+
+```powershell
+# Double-click start_ui.bat, OR run:
+.\.venv\Scripts\python.exe web_app.py
+# Then open http://127.0.0.1:8765 in your browser
+```
+
+---
+
 ## Adding `Job_Digest_Criteria#2`, `#3`, `#4`… (Zero Code Changes)
 
 Every Excel workbook inside **`config/`** has two data tabs (**`Profile`** and **`Locations`**) plus an **`Instructions`** tab:
@@ -43,6 +55,10 @@ Every Excel workbook inside **`config/`** has two data tabs (**`Profile`** and *
 │   └── Job_Digest_Criteria#2.xlsx         # Template (Active=NO): Fill in Criteria #2 & different recipient
 ├── output/
 │   └── Job_Digest_Criteria#1_jobs.xlsx    # Auto-maintained live Excel tracker (Date_Added, Status, URLs)
+├── ui/
+│   └── index.html                         # Local HTML dashboard for criteria config & expiry tracking
+├── web_app.py                             # Local Excel + SQLite REST API & GitHub sync server
+├── start_ui.bat                           # One-click Windows launcher for http://127.0.0.1:8765
 ├── .env.example                           # Local environment variable template
 ├── .gitignore                             # Ignores .env/.venv/~$*.xlsx; tracks config/, DB & output/
 ├── README.md                              # Setup and multi-criteria documentation
