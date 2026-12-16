@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Daily Executive IT Leadership Job Digest Agent.
+"""Multi-Profile Daily Job Digest & Excel Tracker Agent.
 
-Scouts live web job postings from the last 7 days across active target geographies
-at zero cost, evaluates and flags them using Gemini (free tier) against an executive
-retail & enterprise applications profile, deduplicates via SQLite, and emails a
-responsive HTML digest every morning at 7:45 AM IST.
+Reads one or more independent job search profiles (roles, domain criteria,
+negative filters, match thresholds, locations, and recipient emails) from
+`job_search_config.xlsx` (or an optional Google Drive/Sheets `CONFIG_EXCEL_URL`
+override), scouts live last-7-days postings at zero cost, evaluates and flags
+them with free-tier Gemini, deduplicates per profile in SQLite (`job_agent.db`),
+checks live portal expiry status (`Active` / `About to Expire` / `Expired`),
+maintains a formatted Excel tracker per profile (`output/<profile_id>_jobs.xlsx`),
+and emails each profile's HTML digest + Excel attachment to its own recipients.
 """
 
 from __future__ import annotations
@@ -22,7 +26,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from email import encoders
+from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -38,16 +45,26 @@ except ImportError:  # pragma: no cover - optional when env vars are preloaded
 # ---------------------------------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent
+LOCAL_CONFIG_EXCEL_PATH = BASE_DIR / "job_search_config.xlsx"
 LOCAL_LOCATIONS_PATH = BASE_DIR / "locations.csv"
 DEFAULT_DB_PATH = BASE_DIR / "job_agent.db"
+DEFAULT_OUTPUT_DIR = BASE_DIR / "output"
 
+DEFAULT_PROFILE_ID = "exec_it_leadership"
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
 GEMINI_TEMPERATURE = 0.2
 HTTP_TIMEOUT_SECONDS = 20
+EXPIRY_CHECK_TIMEOUT_SECONDS = 12
+ABOUT_TO_EXPIRE_CLOSING_DAYS = 3
+ABOUT_TO_EXPIRE_AGE_DAYS = 14
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
 IST = timezone(timedelta(hours=5, minutes=30))
 MAX_CANDIDATES_FOR_LLM = 45
+
+STATUS_ACTIVE = "Active"
+STATUS_ABOUT_TO_EXPIRE = "About to Expire"
+STATUS_EXPIRED = "Expired"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -58,30 +75,7 @@ logger = logging.getLogger("job_digest_agent")
 for _noisy_logger in ("primp", "ddgs", "httpx", "httpcore"):
     logging.getLogger(_noisy_logger).setLevel(logging.WARNING)
 
-# Titles that must be excluded under strict seniority rules
-EXCLUDED_SENIORITY_PATTERNS = (
-    re.compile(r"\bassociate\s+director\b", re.IGNORECASE),
-    re.compile(r"\bassistant\s+director\b", re.IGNORECASE),
-    re.compile(r"\bteam\s+lead\b", re.IGNORECASE),
-    re.compile(r"\bproject\s+manager\b", re.IGNORECASE),
-    re.compile(r"\bprogram\s+manager\b", re.IGNORECASE),
-)
-MANAGER_ONLY_PATTERN = re.compile(r"\bmanager\b", re.IGNORECASE)
-QUALIFYING_EXECUTIVE_PATTERN = re.compile(
-    r"\b(senior\s+director|director|head\s+of|group\s+cio|chief\s+information\s+officer|cio|vp|vice\s+president)\b",
-    re.IGNORECASE,
-)
-
-# Priority keywords to rank raw search results before LLM evaluation
-SENIOR_TITLE_HINT_PATTERN = re.compile(
-    r"\b(cio|chief\s+information|head\s+of\s+it|head\s+of\s+enterprise|head\s+of\s+technology|"
-    r"head\s+of\s+retail|director\s+of\s+it|it\s+director|senior\s+director|director|"
-    r"group\s+cio|head,\s*|head\s+it|vp\s+it|vp\s+technology|enterprise\s+applications|"
-    r"retail\s+technology|omnichannel|erp)\b",
-    re.IGNORECASE,
-)
-
-# LinkedIn public search location normalization
+# LinkedIn public search region hints
 LINKEDIN_REGION_HINTS = {
     "uae": "United Arab Emirates",
     "saudi arabia": "Saudi Arabia",
@@ -90,6 +84,12 @@ LINKEDIN_REGION_HINTS = {
     "luxembourg": "Luxembourg",
     "austria": "Austria",
     "india": "India",
+    "uk": "United Kingdom",
+    "usa": "United States",
+    "us": "United States",
+    "singapore": "Singapore",
+    "germany": "Germany",
+    "netherlands": "Netherlands",
 }
 
 # Trusted job portal domains for secondary web search filtering
@@ -111,10 +111,122 @@ TRUSTED_JOB_DOMAINS = (
     "smartrecruiters.com",
 )
 
+# Closed/expired job posting signals detected on portal pages
+EXPIRED_PAGE_PATTERNS = (
+    re.compile(r"no longer accepting applications", re.IGNORECASE),
+    re.compile(r"this job is no longer available", re.IGNORECASE),
+    re.compile(r"job\s+(posting\s+)?has\s+expired", re.IGNORECASE),
+    re.compile(r"position\s+has\s+been\s+filled", re.IGNORECASE),
+    re.compile(r"job\s+is\s+(now\s+)?closed", re.IGNORECASE),
+    re.compile(r"vacancy\s+is\s+(no\s+longer\s+available|closed|expired)", re.IGNORECASE),
+    re.compile(r"sorry,\s+this\s+job\s+was\s+not\s+found", re.IGNORECASE),
+    re.compile(r"the\s+job\s+you\s+are\s+looking\s+for\s+(is\s+no\s+longer|could\s+not\s+be\s+found)", re.IGNORECASE),
+)
+
+VALID_THROUGH_PATTERN = re.compile(
+    r'"validThrough"\s*:\s*"(\d{4}-\d{2}-\d{2})',
+    re.IGNORECASE,
+)
+EXPLICIT_CLOSING_DATE_PATTERN = re.compile(
+    r"(?:closing\s+date|application\s+deadline|expires?\s+on|apply\s+by)\s*[:\-]?\s*(\d{4}-\d{2}-\d{2})",
+    re.IGNORECASE,
+)
+
 
 # ---------------------------------------------------------------------------
-# Dynamic Location Loader
+# Search Profile Model
 # ---------------------------------------------------------------------------
+
+
+@dataclass
+class SearchProfile:
+    """Configuration for one independent job search profile."""
+
+    profile_id: str
+    profile_name: str
+    recipients: list[str]
+    min_match_score: int = 80
+    green_threshold: int = 85
+    target_roles: str = ""
+    excluded_roles: str = ""
+    core_domain_profile: str = ""
+    negative_filters: str = ""
+    search_keywords: list[str] = field(default_factory=list)
+    comp_format: str = "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)"
+    locations: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def orange_floor(self) -> int:
+        return self.min_match_score + 1
+
+    def output_excel_path(self, output_dir: Path = DEFAULT_OUTPUT_DIR) -> Path:
+        safe_id = re.sub(r"[^a-zA-Z0-9_-]+", "_", self.profile_id).strip("_") or "profile"
+        return output_dir / f"{safe_id}_jobs.xlsx"
+
+
+def _build_default_exec_profile(locations: dict[str, list[str]] | None = None) -> SearchProfile:
+    """Fallback single executive IT leadership profile if no config Excel exists."""
+    default_recipient = os.getenv("GMAIL_USER", "").strip()
+    return SearchProfile(
+        profile_id=DEFAULT_PROFILE_ID,
+        profile_name="Executive IT Leadership — Retail & Enterprise Apps",
+        recipients=[default_recipient] if default_recipient else [],
+        min_match_score=80,
+        green_threshold=85,
+        target_roles="Director, Senior Director, Head of IT, Group CIO, Chief Information Officer (CIO)",
+        excluded_roles="Manager, Associate Director, Assistant Director, Team Lead, Project Manager, Program Manager",
+        core_domain_profile=(
+            "Enterprise Applications & Retail Technology leadership building on US big-box enterprise "
+            "retail experience (JCPenney pedigree). Core strengths: Store POS, EFT payment gateways, "
+            "Omnichannel Order Management Systems (OMS), Unified Commerce / BOPIS, ERP (SAP Retail / "
+            "S/4HANA, Microsoft Dynamics 365, Oracle), CRM, Pricing/Promotions, Supply Chain applications, "
+            "and Third-Party Vendor/SLA Governance."
+        ),
+        negative_filters=(
+            "Purely hands-on network, server, endpoint/EUC (Intune/SCCM/VDI), or L1/L2 Service Desk "
+            "infrastructure operations without enterprise application ownership; roles requiring mandatory "
+            "local European or Arabic language fluency (German, French, Arabic)."
+        ),
+        search_keywords=[
+            "Director of IT Retail OR Enterprise Applications OR ERP",
+            "Head of IT OR Chief Information Officer",
+        ],
+        comp_format="Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)",
+        locations=locations or {},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dynamic Location & Multi-Profile Excel Config Loaders
+# ---------------------------------------------------------------------------
+
+
+def _normalize_remote_csv_url(url: str) -> str:
+    """Convert Google Drive / Google Sheets viewer links into direct raw CSV download URLs."""
+    drive_match = re.search(r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)", url)
+    if drive_match:
+        return f"https://drive.google.com/uc?export=download&id={drive_match.group(1)}"
+
+    sheet_match = re.search(r"docs\.google\.com/spreadsheets/d/([a-zA-Z0-9_-]+)", url)
+    if sheet_match and "export?format=csv" not in url and "output=csv" not in url:
+        gid_match = re.search(r"[#?&]gid=(\d+)", url)
+        gid_param = f"&gid={gid_match.group(1)}" if gid_match else ""
+        return f"https://docs.google.com/spreadsheets/d/{sheet_match.group(1)}/export?format=csv{gid_param}"
+
+    return url
+
+
+def _normalize_remote_excel_url(url: str) -> str:
+    """Convert Google Drive / Google Sheets links into direct raw .xlsx download URLs."""
+    drive_match = re.search(r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)", url)
+    if drive_match:
+        return f"https://drive.google.com/uc?export=download&id={drive_match.group(1)}"
+
+    sheet_match = re.search(r"docs\.google\.com/spreadsheets/d/([a-zA-Z0-9_-]+)", url)
+    if sheet_match and "export?format=xlsx" not in url:
+        return f"https://docs.google.com/spreadsheets/d/{sheet_match.group(1)}/export?format=xlsx"
+
+    return url
 
 
 def _parse_locations_csv(csv_text: str) -> dict[str, list[str]]:
@@ -154,37 +266,12 @@ def _parse_locations_csv(csv_text: str) -> dict[str, list[str]]:
 
 def format_locations_for_prompt(active_locations: dict[str, list[str]]) -> str:
     """Format grouped active locations into a clear bullet list for the LLM prompt."""
-    lines = [
-        f"- {region}: {', '.join(cities)}"
-        for region, cities in active_locations.items()
-    ]
-    return "\n".join(lines)
+    return "\n".join(f"- {region}: {', '.join(cities)}" for region, cities in active_locations.items())
 
 
 def format_locations_inline(active_locations: dict[str, list[str]]) -> str:
     """Format grouped active locations into a concise inline summary for email footer."""
-    parts = [
-        f"{region} ({', '.join(cities)})"
-        for region, cities in active_locations.items()
-    ]
-    return " | ".join(parts)
-
-
-def _normalize_remote_csv_url(url: str) -> str:
-    """Convert Google Drive / Google Sheets viewer links into direct raw CSV download URLs."""
-    # Google Drive file viewer link: https://drive.google.com/file/d/<FILE_ID>/view...
-    drive_match = re.search(r"drive\.google\.com/file/d/([a-zA-Z0-9_-]+)", url)
-    if drive_match:
-        return f"https://drive.google.com/uc?export=download&id={drive_match.group(1)}"
-
-    # Google Sheets edit/view link: https://docs.google.com/spreadsheets/d/<SHEET_ID>/edit...
-    sheet_match = re.search(r"docs\.google\.com/spreadsheets/d/([a-zA-Z0-9_-]+)", url)
-    if sheet_match and "export?format=csv" not in url and "output=csv" not in url:
-        gid_match = re.search(r"[#?&]gid=(\d+)", url)
-        gid_param = f"&gid={gid_match.group(1)}" if gid_match else ""
-        return f"https://docs.google.com/spreadsheets/d/{sheet_match.group(1)}/export?format=csv{gid_param}"
-
-    return url
+    return " | ".join(f"{region} ({', '.join(cities)})" for region, cities in active_locations.items())
 
 
 def load_active_locations(
@@ -200,7 +287,7 @@ def load_active_locations(
             logger.info("Fetching target locations from LOCATIONS_SHEET_URL...")
             req = urllib.request.Request(
                 resolved_url,
-                headers={"User-Agent": "ExecutiveJobDigestAgent/1.0"},
+                headers={"User-Agent": "ExecutiveJobDigestAgent/2.0"},
             )
             with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
                 status = getattr(resp, "status", 200)
@@ -241,118 +328,415 @@ def load_active_locations(
     return locations
 
 
+def _read_excel_sheet_as_dicts(ws: Any) -> list[dict[str, str]]:
+    """Read an openpyxl worksheet into a list of dicts keyed by lowercase stripped headers."""
+    rows = list(ws.iter_rows(values_only=True))
+    if not rows:
+        return []
+    headers = [str(h or "").strip().lower() for h in rows[0]]
+    records: list[dict[str, str]] = []
+    for raw_row in rows[1:]:
+        if not any(cell is not None and str(cell).strip() for cell in raw_row):
+            continue
+        rec: dict[str, str] = {}
+        for idx, header in enumerate(headers):
+            if not header:
+                continue
+            val = raw_row[idx] if idx < len(raw_row) else None
+            rec[header] = "" if val is None else str(val).strip()
+        records.append(rec)
+    return records
+
+
+def _parse_config_workbook(wb: Any) -> list[SearchProfile]:
+    """Parse `Profiles` and `Locations` tabs from an openpyxl workbook into active SearchProfiles."""
+    sheet_name_map = {name.strip().lower(): name for name in wb.sheetnames}
+    profiles_sheet_name = sheet_name_map.get("profiles")
+    locations_sheet_name = sheet_name_map.get("locations")
+
+    if not profiles_sheet_name or not locations_sheet_name:
+        raise ValueError(
+            f"Config Excel must contain 'Profiles' and 'Locations' tabs. Found: {wb.sheetnames}"
+        )
+
+    profile_rows = _read_excel_sheet_as_dicts(wb[profiles_sheet_name])
+    location_rows = _read_excel_sheet_as_dicts(wb[locations_sheet_name])
+
+    # Group active locations by profile_id
+    locs_by_profile: dict[str, dict[str, list[str]]] = {}
+    for row in location_rows:
+        active = row.get("active", "").strip().upper()
+        if active != "YES":
+            continue
+        pid = row.get("profile_id", "").strip()
+        region = (
+            row.get("country / region")
+            or row.get("country/region")
+            or row.get("region")
+            or ""
+        ).strip()
+        city = (
+            row.get("city / hub")
+            or row.get("city/hub")
+            or row.get("city")
+            or ""
+        ).strip()
+        if not (pid and region and city):
+            continue
+        region_map = locs_by_profile.setdefault(pid, {})
+        cities = region_map.setdefault(region, [])
+        if city not in cities:
+            cities.append(city)
+
+    default_sender = os.getenv("GMAIL_USER", "").strip()
+    active_profiles: list[SearchProfile] = []
+
+    for row in profile_rows:
+        if row.get("active", "").strip().upper() != "YES":
+            continue
+        pid = row.get("profile_id", "").strip()
+        if not pid:
+            continue
+
+        profile_name = row.get("profile_name", "").strip() or pid
+        raw_recipients = row.get("recipient_email", "").strip()
+        recipients = [
+            addr.strip()
+            for addr in re.split(r"[,;\s]+", raw_recipients)
+            if addr.strip() and "@" in addr
+        ]
+        if not recipients and default_sender:
+            recipients = [default_sender]
+
+        try:
+            min_score = int(float(row.get("min_match_score", "80") or "80"))
+        except ValueError:
+            min_score = 80
+        min_score = max(0, min(99, min_score))
+
+        try:
+            green_threshold = int(float(row.get("green_threshold", "85") or "85"))
+        except ValueError:
+            green_threshold = 85
+        green_threshold = max(min_score, min(99, green_threshold))
+
+        target_roles = (
+            row.get("target_seniority_roles")
+            or row.get("target_roles")
+            or ""
+        ).strip()
+        excluded_roles = row.get("excluded_roles", "").strip()
+        core_domain = row.get("core_domain_profile", "").strip()
+        negative_filters = row.get("negative_filters", "").strip()
+        comp_format = row.get("comp_format", "").strip() or "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)"
+
+        raw_keywords = row.get("search_keywords", "").strip()
+        keywords = [k.strip() for k in re.split(r"[;\n]+", raw_keywords) if k.strip()]
+        if not keywords and target_roles:
+            top_titles = [t.strip() for t in target_roles.split(",") if t.strip()][:3]
+            keywords = [" OR ".join(top_titles)]
+
+        profile_locs = locs_by_profile.get(pid, {})
+        if not profile_locs:
+            logger.warning("Skipping active profile '%s' because it has 0 active locations in Locations tab.", pid)
+            continue
+
+        active_profiles.append(
+            SearchProfile(
+                profile_id=pid,
+                profile_name=profile_name,
+                recipients=recipients,
+                min_match_score=min_score,
+                green_threshold=green_threshold,
+                target_roles=target_roles,
+                excluded_roles=excluded_roles,
+                core_domain_profile=core_domain,
+                negative_filters=negative_filters,
+                search_keywords=keywords,
+                comp_format=comp_format,
+                locations=profile_locs,
+            )
+        )
+
+    return active_profiles
+
+
+def load_search_profiles(
+    config_excel_url: str | None = None,
+    local_excel_path: Path = LOCAL_CONFIG_EXCEL_PATH,
+) -> list[SearchProfile]:
+    """Load active SearchProfiles from CONFIG_EXCEL_URL (optional Google Drive/Sheets override)
+    or local `job_search_config.xlsx`. Falls back to legacy single-profile `locations.csv`
+    if no config Excel exists.
+    """
+    from openpyxl import load_workbook
+
+    remote_url = (
+        config_excel_url if config_excel_url is not None else os.getenv("CONFIG_EXCEL_URL", "")
+    ).strip()
+
+    if remote_url and remote_url.lower().startswith(("http://", "https://")):
+        resolved_url = _normalize_remote_excel_url(remote_url)
+        try:
+            logger.info("Fetching multi-profile config workbook from CONFIG_EXCEL_URL...")
+            req = urllib.request.Request(
+                resolved_url,
+                headers={"User-Agent": "ExecutiveJobDigestAgent/2.0"},
+            )
+            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
+                status = getattr(resp, "status", 200)
+                if status != 200:
+                    raise ValueError(f"Unexpected HTTP status {status}")
+                raw_bytes = resp.read()
+            wb = load_workbook(io.BytesIO(raw_bytes), data_only=True)
+            profiles = _parse_config_workbook(wb)
+            if profiles:
+                logger.info("Loaded %d active search profile(s) from CONFIG_EXCEL_URL.", len(profiles))
+                return profiles
+            logger.warning("Remote CONFIG_EXCEL_URL had 0 active profiles; falling back to local Excel.")
+        except Exception as exc:
+            logger.warning("Could not load CONFIG_EXCEL_URL (%s); falling back to %s.", exc, local_excel_path.name)
+
+    if local_excel_path.exists():
+        wb = load_workbook(local_excel_path, data_only=True)
+        profiles = _parse_config_workbook(wb)
+        if profiles:
+            logger.info(
+                "Loaded %d active search profile(s) from %s: %s",
+                len(profiles),
+                local_excel_path.name,
+                [p.profile_id for p in profiles],
+            )
+            return profiles
+        raise ValueError(f"No active (Active=YES) search profiles found in {local_excel_path}")
+
+    logger.warning("%s not found; falling back to legacy single-profile locations.csv mode.", local_excel_path.name)
+    return [_build_default_exec_profile(load_active_locations())]
+
+
 # ---------------------------------------------------------------------------
-# SQLite Deduplication Memory
+# SQLite Deduplication & Status Memory (Per-Profile, Zero-Data-Loss Migration)
 # ---------------------------------------------------------------------------
 
 
 def init_db(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
-    """Initialize SQLite database and create the seen_jobs table if needed."""
+    """Initialize SQLite database and transparently migrate legacy single-profile schemas."""
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS seen_jobs (
-            job_key TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            organization TEXT NOT NULL,
-            region TEXT NOT NULL,
-            city TEXT NOT NULL,
-            match_score INTEGER NOT NULL,
-            flag TEXT NOT NULL,
-            reason TEXT NOT NULL,
-            salary_inr TEXT NOT NULL,
-            tax_rate TEXT NOT NULL,
-            apply_url TEXT NOT NULL,
-            created_at TEXT NOT NULL
+
+    existing_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(seen_jobs)").fetchall()
+    }
+
+    if not existing_cols:
+        conn.execute(
+            """
+            CREATE TABLE seen_jobs (
+                profile_id TEXT NOT NULL,
+                job_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                organization TEXT NOT NULL,
+                region TEXT NOT NULL,
+                city TEXT NOT NULL,
+                match_score INTEGER NOT NULL,
+                flag TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                salary_inr TEXT NOT NULL,
+                tax_rate TEXT NOT NULL,
+                apply_url TEXT NOT NULL,
+                posted_freshness TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'Active',
+                closing_date TEXT NOT NULL DEFAULT '',
+                last_checked_at TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (profile_id, job_key)
+            )
+            """
         )
-        """
-    )
-    conn.commit()
+        conn.commit()
+        return conn
+
+    # Migrate v1 schema (job_key PRIMARY KEY without profile_id) -> v2 composite PK (profile_id, job_key)
+    if "profile_id" not in existing_cols:
+        logger.info("Migrating seen_jobs table in %s to multi-profile schema with expiry status...", db_path.name)
+        conn.execute("ALTER TABLE seen_jobs RENAME TO seen_jobs_legacy_v1")
+        conn.execute(
+            """
+            CREATE TABLE seen_jobs (
+                profile_id TEXT NOT NULL,
+                job_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                organization TEXT NOT NULL,
+                region TEXT NOT NULL,
+                city TEXT NOT NULL,
+                match_score INTEGER NOT NULL,
+                flag TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                salary_inr TEXT NOT NULL,
+                tax_rate TEXT NOT NULL,
+                apply_url TEXT NOT NULL,
+                posted_freshness TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'Active',
+                closing_date TEXT NOT NULL DEFAULT '',
+                last_checked_at TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (profile_id, job_key)
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO seen_jobs (
+                profile_id, job_key, title, organization, region, city,
+                match_score, flag, reason, salary_inr, tax_rate, apply_url,
+                posted_freshness, status, closing_date, last_checked_at, created_at
+            )
+            SELECT
+                ?, job_key, title, organization, region, city,
+                match_score, flag, reason, salary_inr, tax_rate, apply_url,
+                '', 'Active', '', '', created_at
+            FROM seen_jobs_legacy_v1
+            """,
+            (DEFAULT_PROFILE_ID,),
+        )
+        conn.execute("DROP TABLE seen_jobs_legacy_v1")
+        conn.commit()
+        logger.info("Migration complete; all historic rows preserved under profile '%s'.", DEFAULT_PROFILE_ID)
+    else:
+        # Ensure any incremental columns exist
+        additions = {
+            "posted_freshness": "TEXT NOT NULL DEFAULT ''",
+            "status": "TEXT NOT NULL DEFAULT 'Active'",
+            "closing_date": "TEXT NOT NULL DEFAULT ''",
+            "last_checked_at": "TEXT NOT NULL DEFAULT ''",
+        }
+        for col_name, col_def in additions.items():
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE seen_jobs ADD COLUMN {col_name} {col_def}")
+        conn.commit()
+
     return conn
 
 
-def get_seen_job_keys(db_path: Path = DEFAULT_DB_PATH) -> set[str]:
-    """Return the set of already-seen job keys from SQLite."""
+def get_seen_job_keys(
+    db_path: Path = DEFAULT_DB_PATH,
+    profile_id: str = DEFAULT_PROFILE_ID,
+) -> set[str]:
+    """Return the set of already-seen job keys for a specific profile from SQLite."""
     if not db_path.exists():
         return set()
     conn = init_db(db_path)
     try:
-        return {row[0] for row in conn.execute("SELECT job_key FROM seen_jobs").fetchall()}
+        rows = conn.execute(
+            "SELECT job_key FROM seen_jobs WHERE profile_id = ?",
+            (profile_id,),
+        ).fetchall()
+        return {row[0] for row in rows}
     finally:
         conn.close()
+
+
+def _format_first_seen_label(created_raw: str) -> str:
+    try:
+        dt = datetime.fromisoformat(created_raw).astimezone(IST)
+        return f"First seen {dt.strftime('%d %b %Y')}"
+    except ValueError:
+        return "Previously scouted"
+
+
+def _row_to_job_dict(row: sqlite3.Row) -> dict[str, Any]:
+    created_raw = str(row["created_at"] or "")
+    freshness = str(row["posted_freshness"] or "").strip() or _format_first_seen_label(created_raw)
+    return {
+        "profile_id": row["profile_id"],
+        "job_key": row["job_key"],
+        "title": row["title"],
+        "organization": row["organization"],
+        "region": row["region"],
+        "city": row["city"],
+        "match_score": int(row["match_score"]),
+        "flag": row["flag"],
+        "reason": row["reason"],
+        "salary_inr": row["salary_inr"],
+        "tax_rate": row["tax_rate"],
+        "apply_url": row["apply_url"],
+        "posted_freshness": freshness,
+        "status": row["status"] or STATUS_ACTIVE,
+        "closing_date": row["closing_date"] or "",
+        "last_checked_at": row["last_checked_at"] or "",
+        "created_at": created_raw,
+    }
+
+
+def get_qualifying_jobs_for_profile(
+    profile: SearchProfile,
+    db_path: Path = DEFAULT_DB_PATH,
+    include_expired: bool = True,
+    lookback_days: int = 0,
+) -> list[dict[str, Any]]:
+    """Query all qualifying (> min_match_score) jobs stored for a profile."""
+    if not db_path.exists():
+        return []
+
+    conn = init_db(db_path)
+    try:
+        clauses = ["profile_id = ?", "match_score > ?"]
+        params: list[Any] = [profile.profile_id, profile.min_match_score]
+
+        if not include_expired:
+            clauses.append("status != ?")
+            params.append(STATUS_EXPIRED)
+
+        if lookback_days > 0:
+            cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=lookback_days)).isoformat(timespec="seconds")
+            clauses.append("created_at >= ?")
+            params.append(cutoff_iso)
+
+        sql = f"""
+            SELECT profile_id, job_key, title, organization, region, city,
+                   match_score, flag, reason, salary_inr, tax_rate, apply_url,
+                   posted_freshness, status, closing_date, last_checked_at, created_at
+            FROM seen_jobs
+            WHERE {' AND '.join(clauses)}
+            ORDER BY
+                CASE status
+                    WHEN 'Active' THEN 0
+                    WHEN 'About to Expire' THEN 1
+                    WHEN 'Expired' THEN 2
+                    ELSE 3
+                END ASC,
+                match_score DESC,
+                created_at DESC,
+                organization ASC
+        """
+        rows = conn.execute(sql, params).fetchall()
+    finally:
+        conn.close()
+
+    return [_row_to_job_dict(r) for r in rows]
 
 
 def get_consolidated_relevant_jobs(
     db_path: Path = DEFAULT_DB_PATH,
     lookback_days: int | None = None,
+    profile: SearchProfile | None = None,
 ) -> list[dict[str, Any]]:
-    """Return all relevant (>80%) open roles stored in SQLite for consolidated fallback digests."""
-    if not db_path.exists():
-        return []
-
+    """Return all open (Active / About to Expire) qualifying jobs for consolidated fallback emails."""
     if lookback_days is None:
         try:
-            lookback_days = int(os.getenv("CONSOLIDATED_LOOKBACK_DAYS", "14"))
+            lookback_days = int(os.getenv("CONSOLIDATED_LOOKBACK_DAYS", "30"))
         except ValueError:
-            lookback_days = 14
-
-    conn = init_db(db_path)
-    try:
-        if lookback_days > 0:
-            cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=lookback_days)).isoformat(timespec="seconds")
-            rows = conn.execute(
-                """
-                SELECT job_key, title, organization, region, city,
-                       match_score, flag, reason, salary_inr, tax_rate,
-                       apply_url, created_at
-                FROM seen_jobs
-                WHERE match_score > 80 AND created_at >= ?
-                ORDER BY match_score DESC, created_at DESC, organization ASC
-                """,
-                (cutoff_iso,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT job_key, title, organization, region, city,
-                       match_score, flag, reason, salary_inr, tax_rate,
-                       apply_url, created_at
-                FROM seen_jobs
-                WHERE match_score > 80
-                ORDER BY match_score DESC, created_at DESC, organization ASC
-                """
-            ).fetchall()
-    finally:
-        conn.close()
-
-    results: list[dict[str, Any]] = []
-    for row in rows:
-        created_raw = str(row["created_at"] or "")
-        try:
-            dt = datetime.fromisoformat(created_raw).astimezone(IST)
-            freshness_label = f"First seen {dt.strftime('%d %b %Y')}"
-        except ValueError:
-            freshness_label = "Previously scouted"
-
-        results.append(
-            {
-                "job_key": row["job_key"],
-                "title": row["title"],
-                "organization": row["organization"],
-                "region": row["region"],
-                "city": row["city"],
-                "match_score": int(row["match_score"]),
-                "flag": row["flag"],
-                "reason": row["reason"],
-                "salary_inr": row["salary_inr"],
-                "tax_rate": row["tax_rate"],
-                "apply_url": row["apply_url"],
-                "created_at": created_raw,
-                "posted_freshness": freshness_label,
-            }
-        )
-    return results
+            lookback_days = 30
+    resolved_profile = profile or _build_default_exec_profile()
+    jobs = get_qualifying_jobs_for_profile(
+        profile=resolved_profile,
+        db_path=db_path,
+        include_expired=False,
+        lookback_days=lookback_days,
+    )
+    for job in jobs:
+        job["posted_freshness"] = _format_first_seen_label(job.get("created_at", ""))
+    return jobs
 
 
 def _normalize_key_part(value: str) -> str:
@@ -372,11 +756,15 @@ def build_job_key(organization: str, title: str, city: str) -> str:
     )
 
 
-def determine_flag(match_score: int) -> str:
+def determine_flag(
+    match_score: int,
+    min_match_score: int = 80,
+    green_threshold: int = 85,
+) -> str:
     """Deterministically assign 4-tier flag from integer match_score (0-100)."""
-    if match_score > 85:
+    if match_score > green_threshold:
         return "GREEN"
-    if match_score > 80:
+    if match_score > min_match_score:
         return "ORANGE"
     if match_score >= 40:
         return "GREY"
@@ -387,8 +775,10 @@ def filter_delta_and_persist(
     jobs: list[dict[str, Any]],
     db_path: Path = DEFAULT_DB_PATH,
     conn: sqlite3.Connection | None = None,
+    profile: SearchProfile | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Deduplicate jobs against SQLite, persist all net-new roles, and return >80% delta."""
+    """Deduplicate jobs against SQLite per profile, persist all net-new roles, and return qualifying delta."""
+    resolved_profile = profile or _build_default_exec_profile()
     owns_conn = conn is None
     if conn is None:
         conn = init_db(db_path)
@@ -406,7 +796,11 @@ def filter_delta_and_persist(
     try:
         cursor = conn.cursor()
         existing_keys = {
-            row[0] for row in cursor.execute("SELECT job_key FROM seen_jobs").fetchall()
+            row[0]
+            for row in cursor.execute(
+                "SELECT job_key FROM seen_jobs WHERE profile_id = ?",
+                (resolved_profile.profile_id,),
+            ).fetchall()
         }
         batch_seen_keys: set[str] = set()
         now_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -420,13 +814,22 @@ def filter_delta_and_persist(
 
             batch_seen_keys.add(job_key)
             score = int(job["match_score"])
-            flag = determine_flag(score)
+            flag = determine_flag(
+                score,
+                min_match_score=resolved_profile.min_match_score,
+                green_threshold=resolved_profile.green_threshold,
+            )
+            job["profile_id"] = resolved_profile.profile_id
             job["job_key"] = job_key
             job["flag"] = flag
+            job["status"] = job.get("status") or STATUS_ACTIVE
+            job["closing_date"] = job.get("closing_date") or ""
+            job["last_checked_at"] = now_utc
             job["created_at"] = now_utc
 
             rows_to_insert.append(
                 (
+                    resolved_profile.profile_id,
                     job_key,
                     job["title"],
                     job["organization"],
@@ -438,22 +841,26 @@ def filter_delta_and_persist(
                     job["salary_inr"],
                     job["tax_rate"],
                     job["apply_url"],
+                    job.get("posted_freshness", ""),
+                    job["status"],
+                    job["closing_date"],
+                    now_utc,
                     now_utc,
                 )
             )
 
             stats[f"new_{flag.lower()}"] += 1
-            if score > 80:
+            if score > resolved_profile.min_match_score:
                 email_candidates.append(job)
 
         if rows_to_insert:
             cursor.executemany(
                 """
                 INSERT OR IGNORE INTO seen_jobs (
-                    job_key, title, organization, region, city,
-                    match_score, flag, reason, salary_inr, tax_rate,
-                    apply_url, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    profile_id, job_key, title, organization, region, city,
+                    match_score, flag, reason, salary_inr, tax_rate, apply_url,
+                    posted_freshness, status, closing_date, last_checked_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows_to_insert,
             )
@@ -466,6 +873,382 @@ def filter_delta_and_persist(
         key=lambda item: (-int(item["match_score"]), item["organization"].lower(), item["title"].lower())
     )
     return email_candidates, stats
+
+
+# ---------------------------------------------------------------------------
+# Live Job Posting Expiry Status Checker (Active / About to Expire / Expired)
+# ---------------------------------------------------------------------------
+
+
+def _parse_iso_date(date_str: str) -> date | None:
+    if not date_str:
+        return None
+    try:
+        return date.fromisoformat(date_str[:10])
+    except ValueError:
+        return None
+
+
+def _evaluate_expiry_from_dates(
+    created_at_iso: str,
+    closing_date_str: str = "",
+    today_utc: date | None = None,
+) -> str:
+    """Compute Active / About to Expire / Expired using hybrid closing-date + 14-day age rule."""
+    today = today_utc or datetime.now(timezone.utc).date()
+
+    closing = _parse_iso_date(closing_date_str)
+    if closing is not None:
+        days_left = (closing - today).days
+        if days_left < 0:
+            return STATUS_EXPIRED
+        if days_left <= ABOUT_TO_EXPIRE_CLOSING_DAYS:
+            return STATUS_ABOUT_TO_EXPIRE
+        return STATUS_ACTIVE
+
+    created = _parse_iso_date(created_at_iso)
+    if created is not None:
+        age_days = (today - created).days
+        if age_days >= ABOUT_TO_EXPIRE_AGE_DAYS:
+            return STATUS_ABOUT_TO_EXPIRE
+
+    return STATUS_ACTIVE
+
+
+def check_single_posting_status(
+    apply_url: str,
+    created_at_iso: str,
+    existing_closing_date: str = "",
+    today_utc: date | None = None,
+) -> tuple[str, str]:
+    """Check a live job URL to determine (status, closing_date).
+
+    Returns:
+        Tuple of (status in {'Active', 'About to Expire', 'Expired'}, closing_date YYYY-MM-DD or '').
+    """
+    today = today_utc or datetime.now(timezone.utc).date()
+    closing_date_str = existing_closing_date.strip()
+
+    if not _is_http_url(apply_url):
+        return _evaluate_expiry_from_dates(created_at_iso, closing_date_str, today_utc=today), closing_date_str
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    req = urllib.request.Request(apply_url, headers=headers)
+
+    try:
+        with urllib.request.urlopen(req, timeout=EXPIRY_CHECK_TIMEOUT_SECONDS) as resp:
+            http_status = getattr(resp, "status", 200)
+            final_url = (resp.geturl() or apply_url).lower()
+            body = resp.read(160_000).decode("utf-8", errors="ignore")
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 410):
+            return STATUS_EXPIRED, closing_date_str
+        # 429 / 403 / 5xx are transient rate-limit or bot-wall responses — fall back to age rule safely
+        return _evaluate_expiry_from_dates(created_at_iso, closing_date_str, today_utc=today), closing_date_str
+    except Exception:
+        return _evaluate_expiry_from_dates(created_at_iso, closing_date_str, today_utc=today), closing_date_str
+
+    if http_status in (404, 410):
+        return STATUS_EXPIRED, closing_date_str
+
+    # Detect closed/removed job pages
+    if any(pat.search(body) for pat in EXPIRED_PAGE_PATTERNS):
+        return STATUS_EXPIRED, closing_date_str
+
+    # LinkedIn sometimes redirects removed job views back to generic /jobs/search
+    if "linkedin.com/jobs/view/" in apply_url.lower() and "/jobs/view/" not in final_url and "/jobs/search" in final_url:
+        return STATUS_EXPIRED, closing_date_str
+
+    # Extract Schema.org validThrough or explicit deadline if published on the page
+    vt_match = VALID_THROUGH_PATTERN.search(body) or EXPLICIT_CLOSING_DATE_PATTERN.search(body)
+    if vt_match:
+        closing_date_str = vt_match.group(1)
+
+    status = _evaluate_expiry_from_dates(created_at_iso, closing_date_str, today_utc=today)
+    return status, closing_date_str
+
+
+def check_and_update_job_statuses(
+    profile: SearchProfile,
+    db_path: Path = DEFAULT_DB_PATH,
+) -> dict[str, int]:
+    """Re-verify live portal status for all non-expired qualifying jobs of a profile."""
+    if not db_path.exists():
+        return {"checked": 0, "active": 0, "about_to_expire": 0, "expired": 0}
+
+    conn = init_db(db_path)
+    counts = {"checked": 0, "active": 0, "about_to_expire": 0, "expired": 0}
+    now_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    try:
+        rows = conn.execute(
+            """
+            SELECT job_key, apply_url, created_at, closing_date, status
+            FROM seen_jobs
+            WHERE profile_id = ? AND match_score > ? AND status != ?
+            ORDER BY created_at DESC
+            """,
+            (profile.profile_id, profile.min_match_score, STATUS_EXPIRED),
+        ).fetchall()
+
+        updates: list[tuple[str, str, str, str, str]] = []
+        for row in rows:
+            new_status, new_closing = check_single_posting_status(
+                apply_url=row["apply_url"],
+                created_at_iso=row["created_at"],
+                existing_closing_date=row["closing_date"] or "",
+            )
+            counts["checked"] += 1
+            if new_status == STATUS_EXPIRED:
+                counts["expired"] += 1
+            elif new_status == STATUS_ABOUT_TO_EXPIRE:
+                counts["about_to_expire"] += 1
+            else:
+                counts["active"] += 1
+
+            updates.append((new_status, new_closing, now_utc, profile.profile_id, row["job_key"]))
+            time.sleep(0.25)
+
+        if updates:
+            conn.executemany(
+                """
+                UPDATE seen_jobs
+                SET status = ?, closing_date = ?, last_checked_at = ?
+                WHERE profile_id = ? AND job_key = ?
+                """,
+                updates,
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+    logger.info(
+        "[%s] Live status check complete | checked=%d | active=%d | about_to_expire=%d | expired=%d",
+        profile.profile_id,
+        counts["checked"],
+        counts["active"],
+        counts["about_to_expire"],
+        counts["expired"],
+    )
+    return counts
+
+
+# ---------------------------------------------------------------------------
+# Per-Profile Formatted Excel Tracker Exporter (output/<profile_id>_jobs.xlsx)
+# ---------------------------------------------------------------------------
+
+
+def export_profile_excel(
+    profile: SearchProfile,
+    db_path: Path = DEFAULT_DB_PATH,
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+) -> Path:
+    """Export all qualifying (> min_match_score) jobs for a profile to a formatted Excel workbook."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    excel_path = profile.output_excel_path(output_dir)
+    jobs = get_qualifying_jobs_for_profile(profile=profile, db_path=db_path, include_expired=True, lookback_days=0)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Job Listings"
+
+    headers = [
+        "Date_Added",
+        "Status",
+        "Match_%",
+        "Flag",
+        "Job_Title",
+        "Organization",
+        "Region",
+        "City",
+        "Comp_Estimate",
+        "Eff_Tax_Rate",
+        "Domain_Fit_Reason",
+        "Apply_URL",
+        "Closing_Date",
+        "Last_Checked",
+    ]
+    ws.append(headers)
+
+    header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    body_font = Font(name="Calibri", size=10.5, color="0F172A")
+    link_font = Font(name="Calibri", size=10.5, color="1D4ED8", underline="single")
+    thin_side = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    status_styles = {
+        STATUS_ACTIVE: (
+            PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid"),
+            Font(name="Calibri", size=10.5, bold=True, color="166534"),
+        ),
+        STATUS_ABOUT_TO_EXPIRE: (
+            PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid"),
+            Font(name="Calibri", size=10.5, bold=True, color="92400E"),
+        ),
+        STATUS_EXPIRED: (
+            PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid"),
+            Font(name="Calibri", size=10.5, bold=True, color="991B1B"),
+        ),
+    }
+    flag_styles = {
+        "GREEN": (
+            PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid"),
+            Font(name="Calibri", size=10.5, bold=True, color="166534"),
+        ),
+        "ORANGE": (
+            PatternFill(start_color="FFEDD5", end_color="FFEDD5", fill_type="solid"),
+            Font(name="Calibri", size=10.5, bold=True, color="9A3412"),
+        ),
+    }
+
+    for job in jobs:
+        try:
+            date_added = datetime.fromisoformat(job["created_at"]).astimezone(IST).strftime("%Y-%m-%d")
+        except ValueError:
+            date_added = str(job.get("created_at", ""))[:10]
+
+        try:
+            last_checked = (
+                datetime.fromisoformat(job["last_checked_at"]).astimezone(IST).strftime("%Y-%m-%d %H:%M IST")
+                if job.get("last_checked_at")
+                else ""
+            )
+        except ValueError:
+            last_checked = str(job.get("last_checked_at", ""))
+
+        ws.append(
+            [
+                date_added,
+                job.get("status", STATUS_ACTIVE),
+                int(job["match_score"]),
+                job["flag"],
+                job["title"],
+                job["organization"],
+                job["region"],
+                job["city"],
+                job["salary_inr"],
+                job["tax_rate"],
+                job["reason"],
+                job["apply_url"],
+                job.get("closing_date", ""),
+                last_checked,
+            ]
+        )
+
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+
+    for cell in ws[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        cell.border = border
+    ws.row_dimensions[1].height = 28
+
+    for row_idx in range(2, ws.max_row + 1):
+        for cell in ws[row_idx]:
+            cell.font = body_font
+            cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+            cell.border = border
+
+        # Style Status cell (col 2)
+        status_cell = ws.cell(row=row_idx, column=2)
+        status_val = str(status_cell.value or STATUS_ACTIVE)
+        if status_val in status_styles:
+            status_cell.fill, status_cell.font = status_styles[status_val]
+            status_cell.alignment = Alignment(horizontal="center", vertical="top")
+
+        # Center Match_% cell (col 3)
+        score_cell = ws.cell(row=row_idx, column=3)
+        score_cell.alignment = Alignment(horizontal="center", vertical="top")
+        score_cell.number_format = '0"%"'
+
+        # Style Flag cell (col 4)
+        flag_cell = ws.cell(row=row_idx, column=4)
+        flag_val = str(flag_cell.value or "")
+        if flag_val in flag_styles:
+            flag_cell.fill, flag_cell.font = flag_styles[flag_val]
+            flag_cell.alignment = Alignment(horizontal="center", vertical="top")
+
+        # Make Apply_URL clickable hyperlink (col 12)
+        url_cell = ws.cell(row=row_idx, column=12)
+        url_val = str(url_cell.value or "").strip()
+        if _is_http_url(url_val):
+            url_cell.hyperlink = url_val
+            url_cell.font = link_font
+
+    col_widths = {
+        1: 14,
+        2: 18,
+        3: 11,
+        4: 11,
+        5: 38,
+        6: 28,
+        7: 16,
+        8: 20,
+        9: 22,
+        10: 14,
+        11: 50,
+        12: 44,
+        13: 14,
+        14: 20,
+    }
+    for col_idx, width in col_widths.items():
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+    # Summary Tab
+    ws_sum = wb.create_sheet(title="Summary")
+    now_ist_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
+    active_count = sum(1 for j in jobs if j.get("status") == STATUS_ACTIVE)
+    about_count = sum(1 for j in jobs if j.get("status") == STATUS_ABOUT_TO_EXPIRE)
+    expired_count = sum(1 for j in jobs if j.get("status") == STATUS_EXPIRED)
+    green_count = sum(1 for j in jobs if int(j["match_score"]) > profile.green_threshold)
+    orange_count = len(jobs) - green_count
+
+    ws_sum.append(["Metric", "Value"])
+    summary_rows = [
+        ("Profile ID", profile.profile_id),
+        ("Profile Name", profile.profile_name),
+        ("Recipient Email(s)", ", ".join(profile.recipients) or "Default GMAIL_USER"),
+        ("Qualifying Match Threshold", f">{profile.min_match_score}% (Green >{profile.green_threshold}%, Orange {profile.orange_floor}–{profile.green_threshold}%)"),
+        ("Total Qualifying Roles Tracked", len(jobs)),
+        ("Green Flag Roles", green_count),
+        ("Orange Flag Roles", orange_count),
+        ("Active Roles", active_count),
+        ("About to Expire Roles", about_count),
+        ("Expired Roles", expired_count),
+        ("Active Target Locations", format_locations_inline(profile.locations)),
+        ("Last Updated", now_ist_str),
+    ]
+    for k, v in summary_rows:
+        ws_sum.append([k, v])
+
+    for cell in ws_sum[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.border = border
+    for r in range(2, ws_sum.max_row + 1):
+        for cell in ws_sum[r]:
+            cell.font = body_font
+            cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+            cell.border = border
+    ws_sum.column_dimensions["A"].width = 30
+    ws_sum.column_dimensions["B"].width = 75
+
+    wb.save(excel_path)
+    logger.info("[%s] Exported %d qualifying roles to %s.", profile.profile_id, len(jobs), excel_path)
+    return excel_path
 
 
 # ---------------------------------------------------------------------------
@@ -518,22 +1301,16 @@ def _parse_linkedin_search_html(body: str, region: str, hub: str) -> list[dict[s
     return parsed
 
 
-def _fetch_linkedin_hub_jobs(region: str, hub: str) -> list[dict[str, str]]:
-    """Fetch last-7-days executive IT leadership postings for a target hub from LinkedIn public search."""
+def _fetch_linkedin_hub_jobs(region: str, hub: str, search_keywords: list[str]) -> list[dict[str, str]]:
+    """Fetch last-7-days postings for a target hub from LinkedIn public guest search."""
     is_remote = region.strip().lower() == "remote"
     primary_city = hub.split("/")[0].strip()
     country_hint = LINKEDIN_REGION_HINTS.get(region.strip().lower(), region.strip())
     location_param = "Worldwide" if is_remote else f"{primary_city}, {country_hint}"
 
-    keyword_queries = [
-        "Director of IT Retail OR Enterprise Applications OR ERP",
-        "Head of IT OR Chief Information Officer",
-    ]
+    queries = search_keywords[:3] if search_keywords else ["Director of IT", "Head of IT"]
     if is_remote:
-        keyword_queries = [
-            "Director of IT Retail ERP Remote",
-            "Head of IT OR CIO Enterprise Applications Remote",
-        ]
+        queries = [q if "remote" in q.lower() else f"{q} Remote" for q in queries]
 
     collected: list[dict[str, str]] = []
     headers = {
@@ -544,7 +1321,7 @@ def _fetch_linkedin_hub_jobs(region: str, hub: str) -> list[dict[str, str]]:
         "Accept-Language": "en-US,en;q=0.9",
     }
 
-    for keywords in keyword_queries:
+    for keywords in queries:
         query_params: dict[str, Any] = {
             "keywords": keywords,
             "location": location_param,
@@ -552,7 +1329,7 @@ def _fetch_linkedin_hub_jobs(region: str, hub: str) -> list[dict[str, str]]:
             "start": 0,
         }
         if is_remote:
-            query_params["f_WT"] = "2"  # LinkedIn Remote filter
+            query_params["f_WT"] = "2"
 
         url = f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?{urllib.parse.urlencode(query_params)}"
         req = urllib.request.Request(url, headers=headers)
@@ -567,15 +1344,16 @@ def _fetch_linkedin_hub_jobs(region: str, hub: str) -> list[dict[str, str]]:
     return collected
 
 
-def _fetch_secondary_portal_jobs(active_locations: dict[str, list[str]]) -> list[dict[str, str]]:
-    """Optionally supplement LinkedIn results with DDGS web search across secondary portals."""
+def _fetch_secondary_portal_jobs(profile: SearchProfile) -> list[dict[str, str]]:
+    """Supplement LinkedIn results with DDGS web search across secondary portals."""
     try:
         from ddgs import DDGS
     except ImportError:
         return []
 
+    base_kw = profile.search_keywords[0] if profile.search_keywords else profile.target_roles[:80]
     queries: list[tuple[str, str, str]] = []
-    for region, hubs in active_locations.items():
+    for region, hubs in profile.locations.items():
         if region.strip().lower() == "remote":
             continue
         hub_clause = " OR ".join(f'"{h.split("/")[0].strip()}"' for h in hubs[:3])
@@ -588,7 +1366,7 @@ def _fetch_secondary_portal_jobs(active_locations: dict[str, list[str]]) -> list
         else:
             portal_clause = "(site:indeed.com OR site:michaelpage.com OR site:robertwalters.com)"
 
-        q = f'("Director of IT" OR "Head of IT" OR "CIO") (Retail OR ERP OR "Enterprise Applications") ({hub_clause}) {portal_clause}'
+        q = f"({base_kw}) ({hub_clause}) {portal_clause}"
         queries.append((region, hubs[0], q))
 
     results_out: list[dict[str, str]] = []
@@ -609,7 +1387,6 @@ def _fetch_secondary_portal_jobs(active_locations: dict[str, list[str]]) -> list
                     lower_href = href.lower()
                     if not any(domain in lower_href for domain in TRUSTED_JOB_DOMAINS):
                         continue
-                    # Skip generic search index pages that aren't specific postings
                     if "/vacancies/?" in lower_href or "-jobs-in-" in lower_href:
                         continue
                     results_out.append(
@@ -631,23 +1408,34 @@ def _fetch_secondary_portal_jobs(active_locations: dict[str, list[str]]) -> list
     return results_out
 
 
+def _compile_phrase_patterns(csv_phrases: str) -> list[re.Pattern[str]]:
+    """Compile comma/semicolon-separated role phrases into word-boundary regexes."""
+    patterns: list[re.Pattern[str]] = []
+    for raw in re.split(r"[,;]+", csv_phrases or ""):
+        cleaned = re.sub(r"\([^)]*\)", "", raw).strip()
+        if not cleaned or len(cleaned) < 2:
+            continue
+        escaped = re.escape(cleaned).replace(r"\ ", r"\s+")
+        patterns.append(re.compile(rf"\b{escaped}\b", re.IGNORECASE))
+    return patterns
+
+
 def collect_live_web_postings(
-    active_locations: dict[str, list[str]],
+    profile: SearchProfile,
     seen_keys: set[str] | None = None,
 ) -> list[dict[str, str]]:
-    """Collect, deduplicate, and prioritize real last-7-days postings across active geographies."""
+    """Collect, deduplicate, and prioritize real last-7-days postings for a profile."""
     seen_keys = seen_keys or set()
     raw_postings: list[dict[str, str]] = []
 
-    for region, hubs in active_locations.items():
+    for region, hubs in profile.locations.items():
         for hub in hubs:
-            hub_hits = _fetch_linkedin_hub_jobs(region, hub)
+            hub_hits = _fetch_linkedin_hub_jobs(region, hub, profile.search_keywords)
             raw_postings.extend(hub_hits)
 
-    secondary_hits = _fetch_secondary_portal_jobs(active_locations)
+    secondary_hits = _fetch_secondary_portal_jobs(profile)
     raw_postings.extend(secondary_hits)
 
-    # Deduplicate by URL and normalized (organization, title, city) key; skip already-seen DB keys
     unique_postings: list[dict[str, str]] = []
     seen_urls: set[str] = set()
     seen_batch_keys: set[str] = set()
@@ -662,17 +1450,20 @@ def collect_live_web_postings(
             seen_batch_keys.add(key)
         unique_postings.append(item)
 
-    # Prioritize titles that look like Director / Head of IT / CIO / Enterprise Apps
+    target_pats = _compile_phrase_patterns(profile.target_roles)
+    excluded_pats = _compile_phrase_patterns(profile.excluded_roles)
+
     def _priority_rank(entry: dict[str, str]) -> tuple[int, int]:
         title = entry.get("title", "")
-        is_excluded = any(p.search(title) for p in EXCLUDED_SENIORITY_PATTERNS)
-        has_senior = bool(SENIOR_TITLE_HINT_PATTERN.search(title))
-        return (0 if (has_senior and not is_excluded) else 1, 0 if entry.get("source") == "LinkedIn" else 1)
+        matches_target = any(p.search(title) for p in target_pats)
+        matches_excluded = any(p.search(title) for p in excluded_pats) and not matches_target
+        return (0 if (matches_target and not matches_excluded) else 1, 0 if entry.get("source") == "LinkedIn" else 1)
 
     unique_postings.sort(key=_priority_rank)
     capped = unique_postings[:MAX_CANDIDATES_FOR_LLM]
     logger.info(
-        "Collected %d raw postings (%d unique unseen); sending top %d to Gemini for evaluation.",
+        "[%s] Collected %d raw postings (%d unique unseen); sending top %d to Gemini.",
+        profile.profile_id,
         len(raw_postings),
         len(unique_postings),
         len(capped),
@@ -686,20 +1477,25 @@ def collect_live_web_postings(
 
 
 def build_scouting_prompt(
-    active_locations: dict[str, list[str]] | str,
+    active_locations_or_profile: SearchProfile | dict[str, list[str]] | str,
     live_postings: list[dict[str, str]] | None = None,
 ) -> str:
-    """Build the structured prompt encoding candidate pedigree, filters, and 4-tier rubric."""
-    if isinstance(active_locations, dict):
-        locations_block = format_locations_for_prompt(active_locations)
+    """Build the structured prompt dynamically from a SearchProfile (or legacy locations dict)."""
+    if isinstance(active_locations_or_profile, SearchProfile):
+        profile = active_locations_or_profile
+        locations_block = format_locations_for_prompt(profile.locations)
+    elif isinstance(active_locations_or_profile, dict):
+        profile = _build_default_exec_profile(active_locations_or_profile)
+        locations_block = format_locations_for_prompt(active_locations_or_profile)
     else:
-        locations_block = str(active_locations).strip()
+        profile = _build_default_exec_profile()
+        locations_block = str(active_locations_or_profile).strip()
 
     today_ist = datetime.now(IST).strftime("%Y-%m-%d")
 
     if live_postings is not None:
         postings_json = json.dumps(live_postings, ensure_ascii=False, indent=2)
-        source_section = f"""You are an executive retained-search analyst evaluating REAL, LIVE job postings collected today ({today_ist}) from the last 7 days.
+        source_section = f"""You are a retained-search analyst evaluating REAL, LIVE job postings collected today ({today_ist}) from the last 7 days for the search profile: **{profile.profile_name}**.
 
 ## LIVE COLLECTED JOB POSTINGS TO EVALUATE
 Evaluate ONLY the real postings listed below. Do NOT invent, fabricate, or alter URLs. Preserve the exact `apply_url` and `posted_freshness` from each input posting. Skip non-job pages if any appear, and evaluate up to 25 of the most relevant/notable postings (including clear GREEN/ORANGE matches as well as GREY/RED examples so they can be logged to prevent re-evaluation).
@@ -708,11 +1504,10 @@ Evaluate ONLY the real postings listed below. Do NOT invent, fabricate, or alter
 {postings_json}
 ```"""
     else:
-        source_section = f"""You are an executive retained-search analyst scouting live, real job postings published within the LAST 7 DAYS (relative to today: {today_ist}) using Google Search.
+        source_section = f"""You are a retained-search analyst scouting live, real job postings published within the LAST 7 DAYS (relative to today: {today_ist}) using Google Search for the search profile: **{profile.profile_name}**.
 
 ## SEARCH SOURCES & FRESHNESS
-Search live job postings posted within the last 7 days across:
-LinkedIn, Indeed, Naukri, Naukrigulf, Bayt, Michael Page, Robert Walters, Jobs.ch, Jobs.lu, and corporate career portals.
+Search live job postings posted within the last 7 days across LinkedIn, Indeed, Naukri, Naukrigulf, Bayt, Michael Page, Robert Walters, Jobs.ch, Jobs.lu, and corporate career portals.
 Do NOT invent, hallucinate, or fabricate job postings or URLs. Only include real postings verified via Google Search results."""
 
     return f"""{source_section}
@@ -721,22 +1516,20 @@ Do NOT invent, hallucinate, or fabricate job postings or URLs. Only include real
 {locations_block}
 
 ## CANDIDATE PROFILE & STRICT FILTERING RULES
-1. **Target Seniority (STRICT):**
-   - ONLY **Director, Senior Director, Head of IT, Group CIO, or Chief Information Officer (CIO)** roles qualify as relevant (GREEN/ORANGE).
-   - EXPLICITLY EXCLUDE Manager, Associate Director, Assistant Director, Team Lead, and Project/Program Manager roles (score them < 40 as RED).
-2. **Core Domain Pedigree:**
-   - Enterprise Applications & Retail Technology leadership building on US big-box enterprise retail experience (JCPenney pedigree).
-   - Core strengths: **Store POS, EFT payment gateways, Omnichannel Order Management Systems (OMS), Unified Commerce / BOPIS, ERP (SAP Retail / S/4HANA, Microsoft Dynamics 365, Oracle), CRM, Pricing/Promotions, Supply Chain applications, and Third-Party Vendor/SLA Governance**.
+1. **Target Seniority / Roles (STRICT):**
+   - ONLY include roles matching: **{profile.target_roles}** as qualifying (GREEN/ORANGE).
+   - EXPLICITLY EXCLUDE: **{profile.excluded_roles or "Junior / non-matching levels"}** (if encountered, score them < 40 as RED).
+2. **Core Domain Profile:**
+   - {profile.core_domain_profile}
 3. **Negative Domain Filters (Score < 40 RED):**
-   - Roles that are purely hands-on network, server, endpoint/EUC (Intune/SCCM/VDI), or L1/L2 Service Desk infrastructure operations without enterprise application ownership.
-   - Roles requiring mandatory local European or Arabic language fluency (German, French, Arabic — e.g., German-titled roles like "Leiter IT" / "(m/w/d)" where German fluency is mandatory).
+   - {profile.negative_filters or "None specified."}
 
 ## AUTOMATED 4-TIER SCORING RUBRIC (0 to 100)
 Assign an integer `match_score` (0–100) and deterministic `flag`:
-- **GREEN (`match_score` 86–100):** High-conviction match — Retail, Omnichannel, POS/OMS, or Retail ERP leadership at Director / Senior Director / Head of IT / Group CIO / CIO level in an active target location.
-- **ORANGE (`match_score` 81–85):** Strong match — Enterprise Applications, Digital Transformation, or Regional Head of IT role at Director+ level in an active target location.
-- **GREY (`match_score` 40–80):** Borderline scope, adjacent industry, or partial fit (suppressed from email).
-- **RED (`match_score` 0–39):** Irrelevant — hands-on infrastructure/EUC heavy, Manager/Associate Director seniority, or mandatory non-English language requirement.
+- **GREEN (`match_score` {profile.green_threshold + 1}–100):** High-conviction direct match to the target roles, core domain profile, and active target locations.
+- **ORANGE (`match_score` {profile.orange_floor}–{profile.green_threshold}):** Strong contender match in an active target location.
+- **GREY (`match_score` 40–{profile.min_match_score}):** Borderline scope, adjacent industry, or partial fit (suppressed from email).
+- **RED (`match_score` 0–39):** Irrelevant — excluded seniority/title, negative filter hit, or wrong domain/language.
 
 ## ENRICHMENT REQUIREMENTS PER JOB
 For every evaluated job, provide:
@@ -745,7 +1538,7 @@ For every evaluated job, provide:
 3. `region`: Country or Region (matching active target regions)
 4. `city`: City or Hub
 5. `posted_freshness`: Posting freshness and source portal (e.g., "2 days ago · LinkedIn")
-6. `salary_inr`: Indicative Monthly Gross Compensation in **INR Lakhs** (e.g., "₹10.0 L – ₹14.2 L/mo"), using realistic executive market benchmarks for that city & seniority converted to INR Lakhs/month
+6. `salary_inr`: Indicative compensation formatted as **{profile.comp_format}**, using realistic market benchmarks for that city & seniority if not stated
 7. `tax_rate`: Effective Local Personal Income Tax Rate for that jurisdiction (e.g., "0%", "~28%–33%", "~35%–42%")
 8. `match_score`: Integer 0–100
 9. `flag`: One of "GREEN", "ORANGE", "GREY", "RED"
@@ -754,22 +1547,6 @@ For every evaluated job, provide:
 
 ## OUTPUT FORMAT (STRICT JSON ONLY)
 Return ONLY a valid JSON array of objects (no markdown code fences, no commentary before or after). Return `[]` if no valid postings exist.
-Example schema:
-[
-  {{
-    "title": "Director of Retail Technology & Omnichannel Applications",
-    "organization": "Example Retail Group",
-    "region": "UAE",
-    "city": "Dubai",
-    "posted_freshness": "3 days ago · LinkedIn",
-    "salary_inr": "₹11.5 L – ₹15.0 L/mo",
-    "tax_rate": "0%",
-    "match_score": 92,
-    "flag": "GREEN",
-    "reason": "Direct ownership of Store POS, OMS, and SAP Retail ERP across GCC stores aligns directly with big-box enterprise retail leadership.",
-    "apply_url": "https://www.linkedin.com/jobs/view/1234567890"
-  }}
-]
 """
 
 
@@ -801,8 +1578,13 @@ def _extract_json_array(raw_text: str) -> list[dict[str, Any]]:
     return [item for item in parsed if isinstance(item, dict)]
 
 
-def _validate_and_normalize_job(raw: dict[str, Any]) -> dict[str, Any] | None:
-    """Validate required fields, enforce deterministic scoring/flagging & seniority guardrails."""
+def _validate_and_normalize_job(
+    raw: dict[str, Any],
+    profile: SearchProfile | None = None,
+) -> dict[str, Any] | None:
+    """Validate required fields, enforce per-profile deterministic scoring/flagging & guardrails."""
+    resolved_profile = profile or _build_default_exec_profile()
+
     title = str(raw.get("title") or "").strip()
     organization = str(raw.get("organization") or "").strip()
     region = str(raw.get("region") or "").strip()
@@ -810,7 +1592,6 @@ def _validate_and_normalize_job(raw: dict[str, Any]) -> dict[str, Any] | None:
 
     if not title or not organization or not city:
         return None
-
     if not region:
         region = "Global"
 
@@ -820,24 +1601,43 @@ def _validate_and_normalize_job(raw: dict[str, Any]) -> dict[str, Any] | None:
         score = 0
     score = max(0, min(100, score))
 
-    reason = str(raw.get("reason") or "Evaluated against executive retail & enterprise applications profile.").strip()
+    reason = str(raw.get("reason") or f"Evaluated against {resolved_profile.profile_name}.").strip()
 
-    # Deterministic seniority guardrail: demote excluded seniority titles to RED (<40)
-    is_excluded_title = any(pat.search(title) for pat in EXCLUDED_SENIORITY_PATTERNS)
-    if not is_excluded_title and MANAGER_ONLY_PATTERN.search(title) and not QUALIFYING_EXECUTIVE_PATTERN.search(title):
-        is_excluded_title = True
+    # Per-profile dynamic excluded-title guardrail
+    excluded_phrases = [
+        re.sub(r"\([^)]*\)", "", p).strip()
+        for p in re.split(r"[,;]+", resolved_profile.excluded_roles or "")
+        if p.strip()
+    ]
+    target_pats = _compile_phrase_patterns(resolved_profile.target_roles)
+
+    is_excluded_title = False
+    for phrase in excluded_phrases:
+        pat = re.compile(rf"\b{re.escape(phrase).replace(r'\ ', r'\s+')}\b", re.IGNORECASE)
+        if not pat.search(title):
+            continue
+        # Multi-word explicit exclusions (e.g. "Associate Director") always trigger;
+        # single-word generic exclusions (e.g. "Manager") only trigger if no target title matches.
+        if " " in phrase or not any(tp.search(title) for tp in target_pats):
+            is_excluded_title = True
+            break
 
     if is_excluded_title and score >= 40:
         score = 35
-        reason = f"Excluded seniority level ({title}). {reason}"
+        reason = f"Excluded seniority/title ({title}). {reason}"
 
-    flag = determine_flag(score)
-    salary_inr = str(raw.get("salary_inr") or "Market Executive Benchmark").strip()
+    flag = determine_flag(
+        score,
+        min_match_score=resolved_profile.min_match_score,
+        green_threshold=resolved_profile.green_threshold,
+    )
+    salary_inr = str(raw.get("salary_inr") or "Market Benchmark").strip()
     tax_rate = str(raw.get("tax_rate") or "Varies by jurisdiction").strip()
     posted_freshness = str(raw.get("posted_freshness") or "Posted within last 7 days").strip()
     apply_url = str(raw.get("apply_url") or "Portal reference unavailable").strip()
 
     return {
+        "profile_id": resolved_profile.profile_id,
         "title": title,
         "organization": organization,
         "region": region,
@@ -849,24 +1649,27 @@ def _validate_and_normalize_job(raw: dict[str, Any]) -> dict[str, Any] | None:
         "flag": flag,
         "reason": reason,
         "apply_url": apply_url,
+        "status": STATUS_ACTIVE,
+        "closing_date": "",
     }
 
 
 def scout_and_flag_jobs(
-    active_locations: dict[str, list[str]] | str,
+    active_locations_or_profile: SearchProfile | dict[str, list[str]] | str,
     api_key: str | None = None,
     max_retries: int = 3,
     seen_keys: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Scout live last-7-days jobs and evaluate/flag them with Gemini.
-
-    By default (zero-cost mode), collects real live web postings via LinkedIn public
-    job search + DDGS multi-portal search and sends them to free-tier Gemini with
-    strict JSON output. Set USE_GEMINI_GROUNDING=true to use native Gemini Google
-    Search grounding (requires a Tier 1 / billed Gemini API key).
-    """
+    """Scout live last-7-days jobs for a SearchProfile and evaluate/flag them with Gemini."""
     from google import genai
     from google.genai import types
+
+    if isinstance(active_locations_or_profile, SearchProfile):
+        profile = active_locations_or_profile
+    elif isinstance(active_locations_or_profile, dict):
+        profile = _build_default_exec_profile(active_locations_or_profile)
+    else:
+        profile = _build_default_exec_profile()
 
     resolved_key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
     if not resolved_key:
@@ -877,16 +1680,13 @@ def scout_and_flag_jobs(
 
     live_postings: list[dict[str, str]] | None = None
     if not use_native_grounding:
-        if isinstance(active_locations, dict):
-            live_postings = collect_live_web_postings(active_locations, seen_keys=seen_keys)
-            if not live_postings:
-                logger.info("No new unseen live postings found across active hubs today.")
-                return []
-        else:
-            live_postings = []
+        live_postings = collect_live_web_postings(profile, seen_keys=seen_keys)
+        if not live_postings:
+            logger.info("[%s] No new unseen live postings found across active hubs today.", profile.profile_id)
+            return []
 
     client = genai.Client(api_key=resolved_key)
-    prompt = build_scouting_prompt(active_locations, live_postings=live_postings)
+    prompt = build_scouting_prompt(profile, live_postings=live_postings)
 
     if use_native_grounding:
         config = types.GenerateContentConfig(
@@ -905,7 +1705,8 @@ def scout_and_flag_jobs(
     for attempt in range(1, max_retries + 1):
         try:
             logger.info(
-                "Querying %s using %s (attempt %d/%d)...",
+                "[%s] Querying %s using %s (attempt %d/%d)...",
+                profile.profile_id,
                 model_name,
                 mode_label,
                 attempt,
@@ -920,29 +1721,30 @@ def scout_and_flag_jobs(
             raw_jobs = _extract_json_array(raw_text)
             validated: list[dict[str, Any]] = []
             for item in raw_jobs:
-                normalized = _validate_and_normalize_job(item)
+                normalized = _validate_and_normalize_job(item, profile=profile)
                 if normalized:
                     validated.append(normalized)
 
             logger.info(
-                "Gemini returned %d evaluated postings; %d passed schema validation.",
+                "[%s] Gemini returned %d evaluated postings; %d passed schema validation.",
+                profile.profile_id,
                 len(raw_jobs),
                 len(validated),
             )
             return validated
         except Exception as exc:
             last_error = exc
-            logger.warning("Attempt %d/%d failed: %s", attempt, max_retries, exc)
+            logger.warning("[%s] Attempt %d/%d failed: %s", profile.profile_id, attempt, max_retries, exc)
             if attempt < max_retries:
                 sleep_seconds = 2**attempt
                 logger.info("Retrying in %ds...", sleep_seconds)
                 time.sleep(sleep_seconds)
 
-    raise RuntimeError(f"Gemini scouting failed after {max_retries} attempts: {last_error}") from last_error
+    raise RuntimeError(f"[{profile.profile_id}] Gemini scouting failed after {max_retries} attempts: {last_error}") from last_error
 
 
 # ---------------------------------------------------------------------------
-# Responsive HTML Executive Newsletter Builder & Gmail SMTP Sender
+# Responsive HTML Newsletter Builder & Gmail SMTP Sender (with Excel Attachment)
 # ---------------------------------------------------------------------------
 
 
@@ -952,7 +1754,7 @@ def _is_http_url(value: str) -> bool:
 
 
 def _render_job_card(job: dict[str, Any], accent_hex: str, badge_bg: str, badge_fg: str) -> str:
-    """Render a single mobile-responsive HTML card for an executive role."""
+    """Render a single mobile-responsive HTML card for a role, including expiry status pill."""
     title = html.escape(str(job.get("title", "")))
     organization = html.escape(str(job.get("organization", "")))
     region = html.escape(str(job.get("region", "")))
@@ -962,7 +1764,29 @@ def _render_job_card(job: dict[str, Any], accent_hex: str, badge_bg: str, badge_
     tax_rate = html.escape(str(job.get("tax_rate", "N/A")))
     reason = html.escape(str(job.get("reason", "")))
     score = int(job.get("match_score", 0))
+    status = str(job.get("status", STATUS_ACTIVE))
+    closing_date = str(job.get("closing_date", "")).strip()
     raw_url = str(job.get("apply_url", "")).strip()
+
+    if status == STATUS_ABOUT_TO_EXPIRE:
+        closing_suffix = f" (closes {html.escape(closing_date)})" if closing_date else ""
+        status_pill_html = (
+            '<span style="display:inline-block;background-color:#fef3c7;color:#92400e;'
+            'font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;margin-bottom:4px;">'
+            f"&#9203; About to Expire{closing_suffix}</span>"
+        )
+    elif status == STATUS_EXPIRED:
+        status_pill_html = (
+            '<span style="display:inline-block;background-color:#fee2e2;color:#991b1b;'
+            'font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;margin-bottom:4px;">'
+            "&#10060; Expired</span>"
+        )
+    else:
+        status_pill_html = (
+            '<span style="display:inline-block;background-color:#f0fdf4;color:#15803d;'
+            'font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;margin-bottom:4px;">'
+            "&#9989; Active</span>"
+        )
 
     if _is_http_url(raw_url):
         safe_url = html.escape(raw_url, quote=True)
@@ -1005,9 +1829,10 @@ def _render_job_card(job: dict[str, Any], accent_hex: str, badge_bg: str, badge_
             <span style="display:inline-block;background-color:#ecfdf5;color:#065f46;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;margin-right:8px;margin-bottom:4px;">
               &#128176; Gross: {salary_inr}
             </span>
-            <span style="display:inline-block;background-color:#eff6ff;color:#1e40af;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;margin-bottom:4px;">
+            <span style="display:inline-block;background-color:#eff6ff;color:#1e40af;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;margin-right:8px;margin-bottom:4px;">
               &#127963; Eff. Tax: {tax_rate}
             </span>
+            {status_pill_html}
           </div>
 
           <p style="margin:0 0 14px 0;font-size:13.5px;line-height:1.55;color:#334155;">
@@ -1026,12 +1851,19 @@ def build_newsletter_html(
     active_locations: dict[str, list[str]],
     digest_date: datetime | None = None,
     is_consolidated: bool = False,
+    profile: SearchProfile | None = None,
+    excel_filename: str | None = None,
 ) -> str:
-    """Render the complete executive HTML newsletter for net-new or consolidated >80% roles."""
+    """Render the complete HTML newsletter for net-new or consolidated qualifying roles."""
+    resolved_profile = profile or _build_default_exec_profile(active_locations)
     now_ist = digest_date or datetime.now(IST)
     date_label = now_ist.strftime("%A, %d %b %Y")
-    green_jobs = [j for j in delta_jobs if int(j.get("match_score", 0)) > 85]
-    orange_jobs = [j for j in delta_jobs if 81 <= int(j.get("match_score", 0)) <= 85]
+    min_score = resolved_profile.min_match_score
+    green_thr = resolved_profile.green_threshold
+    orange_floor = resolved_profile.orange_floor
+
+    green_jobs = [j for j in delta_jobs if int(j.get("match_score", 0)) > green_thr]
+    orange_jobs = [j for j in delta_jobs if orange_floor <= int(j.get("match_score", 0)) <= green_thr]
     total_count = len(green_jobs) + len(orange_jobs)
 
     if green_jobs:
@@ -1041,9 +1873,9 @@ def build_newsletter_html(
         )
     else:
         empty_green_msg = (
-            "No consolidated Green Flag (&gt;85%) open roles on file."
+            f"No consolidated Green Flag (&gt;{green_thr}%) open roles on file."
             if is_consolidated
-            else "No net-new Green Flag (&gt;85%) roles detected today."
+            else f"No net-new Green Flag (&gt;{green_thr}%) roles detected today."
         )
         green_cards = (
             '<div style="padding:14px 16px;background-color:#f8fafc;border:1px dashed #cbd5e1;'
@@ -1057,9 +1889,9 @@ def build_newsletter_html(
         )
     else:
         empty_orange_msg = (
-            "No consolidated Orange Flag (81%&ndash;85%) open roles on file."
+            f"No consolidated Orange Flag ({orange_floor}%&ndash;{green_thr}%) open roles on file."
             if is_consolidated
-            else "No net-new Orange Flag (81%&ndash;85%) roles detected today."
+            else f"No net-new Orange Flag ({orange_floor}%&ndash;{green_thr}%) roles detected today."
         )
         orange_cards = (
             '<div style="padding:14px 16px;background-color:#f8fafc;border:1px dashed #cbd5e1;'
@@ -1070,7 +1902,7 @@ def build_newsletter_html(
         header_summary_html = (
             f'{html.escape(date_label)} &nbsp;&bull;&nbsp; '
             f'<strong style="color:#fde68a;">0 New Roles Today</strong> &nbsp;&bull;&nbsp; '
-            f'Consolidated Open Roles (&gt;80% Fit): <strong style="color:#ffffff;">{total_count}</strong> '
+            f'Consolidated Open Roles (&gt;{min_score}% Fit): <strong style="color:#ffffff;">{total_count}</strong> '
             f'({len(green_jobs)} Green &middot; {len(orange_jobs)} Orange)'
         )
         consolidated_banner_html = (
@@ -1080,42 +1912,51 @@ def build_newsletter_html(
             '&#8505;&#65039; Daily Status Note: 0 New Roles Posted Today'
             "</div>"
             '<div style="font-size:13px;line-height:1.5;color:#1e40af;">'
-            "No net-new executive IT leadership roles (&gt;80% match) were posted since the last digest. "
-            f"Hence sharing the consolidated summary of <strong>{total_count} open relevant "
-            f'role{"s" if total_count != 1 else ""}</strong> previously identified across your active target hubs.'
+            f"No net-new roles (&gt;{min_score}% match) were posted since the last digest. "
+            f"Hence sharing the consolidated summary of <strong>{total_count} active/open relevant "
+            f'role{"s" if total_count != 1 else ""}</strong> (expired listings automatically excluded).'
             "</div>"
             "</div>"
         )
     else:
         header_summary_html = (
             f'{html.escape(date_label)} &nbsp;&bull;&nbsp; '
-            f'<strong style="color:#ffffff;">{total_count} Net-New Role{"s" if total_count != 1 else ""} (&gt;80% Fit)</strong> '
+            f'<strong style="color:#ffffff;">{total_count} Net-New Role{"s" if total_count != 1 else ""} (&gt;{min_score}% Fit)</strong> '
             f'&nbsp;({len(green_jobs)} Green &middot; {len(orange_jobs)} Orange)'
         )
         consolidated_banner_html = ""
 
+    attachment_note_html = ""
+    if excel_filename:
+        attachment_note_html = (
+            '<div style="margin-bottom:8px;color:#0f172a;">'
+            f'&#128206; <strong>Attached Tracker:</strong> <code>{html.escape(excel_filename)}</code> '
+            "(includes Date Added, clickable Apply URLs, and live Active / About to Expire / Expired status)."
+            "</div>"
+        )
+
     locations_summary = html.escape(format_locations_inline(active_locations))
+    profile_title = html.escape(resolved_profile.profile_name)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Executive IT Leadership Daily Job Digest</title>
+  <title>{profile_title} — Daily Job Digest</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f1f5f9;padding:24px 12px;">
     <tr>
       <td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:680px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(15,23,42,0.08);">
-          <!-- Dark Slate Executive Header Banner -->
           <tr>
             <td style="background-color:#0f172a;padding:26px 24px;color:#ffffff;">
               <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#94a3b8;margin-bottom:6px;">
-                Daily Executive IT Leadership Brief &bull; 7:45 AM IST
+                Daily Job Digest &bull; 7:45 AM IST
               </div>
-              <h1 style="margin:0 0 10px 0;font-size:22px;font-weight:700;line-height:1.25;color:#ffffff;">
-                Director, Head of IT &amp; CIO Job Digest
+              <h1 style="margin:0 0 10px 0;font-size:21px;font-weight:700;line-height:1.25;color:#ffffff;">
+                {profile_title}
               </h1>
               <div style="font-size:13px;color:#cbd5e1;">
                 {header_summary_html}
@@ -1123,37 +1964,35 @@ def build_newsletter_html(
             </td>
           </tr>
 
-          <!-- Main Body -->
           <tr>
             <td style="padding:24px;">
               {consolidated_banner_html}
-              <!-- Section 1: Green Flag -->
               <div style="font-size:16px;font-weight:700;color:#14532d;margin:0 0 4px 0;">
-                &#128994; Green Flag Matches &mdash; Above 85%
+                &#128994; Green Flag Matches &mdash; Above {green_thr}%
               </div>
               <div style="font-size:12.5px;color:#64748b;margin:0 0 14px 0;">
-                Top Priority: Retail, Omnichannel, POS/OMS &amp; Retail ERP executive leadership roles.
+                Top Priority direct matches to your configured role &amp; domain criteria.
               </div>
               {green_cards}
 
-              <!-- Section 2: Orange Flag -->
               <div style="font-size:16px;font-weight:700;color:#9a3412;margin:22px 0 4px 0;">
-                &#128992; Orange Flag Matches &mdash; 81% to 85%
+                &#128992; Orange Flag Matches &mdash; {orange_floor}% to {green_thr}%
               </div>
               <div style="font-size:12.5px;color:#64748b;margin:0 0 14px 0;">
-                Strong Contenders: Enterprise Applications, Digital Transformation &amp; Regional Head of IT roles.
+                Strong Contenders aligned with your target profile &amp; geographies.
               </div>
               {orange_cards}
             </td>
           </tr>
 
-          <!-- Footer -->
           <tr>
             <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:18px 24px;font-size:12px;line-height:1.6;color:#475569;">
+              {attachment_note_html}
               <div style="font-weight:700;color:#1e293b;margin-bottom:4px;">Active Target Locations Scouted:</div>
               <div style="margin-bottom:10px;">{locations_summary}</div>
               <div style="color:#64748b;">
-                Deduplication is active via <code>job_agent.db</code>. Borderline Grey Flag (40%&ndash;80%) and irrelevant Red Flag (&lt;40%) postings were automatically suppressed from this email and logged to prevent re-evaluation.
+                Configured via <code>job_search_config.xlsx</code> (Profile: <code>{html.escape(resolved_profile.profile_id)}</code>).
+                Deduplication is active via <code>job_agent.db</code>; Grey (40%&ndash;{min_score}%) and Red (&lt;40%) postings were auto-suppressed.
               </div>
             </td>
           </tr>
@@ -1171,35 +2010,40 @@ def build_newsletter_plaintext(
     active_locations: dict[str, list[str]],
     digest_date: datetime | None = None,
     is_consolidated: bool = False,
+    profile: SearchProfile | None = None,
+    excel_filename: str | None = None,
 ) -> str:
-    """Build a clean plain-text fallback version of the executive digest."""
+    """Build a clean plain-text fallback version of the digest."""
+    resolved_profile = profile or _build_default_exec_profile(active_locations)
     now_ist = digest_date or datetime.now(IST)
-    green_jobs = [j for j in delta_jobs if int(j.get("match_score", 0)) > 85]
-    orange_jobs = [j for j in delta_jobs if 81 <= int(j.get("match_score", 0)) <= 85]
+    min_score = resolved_profile.min_match_score
+    green_thr = resolved_profile.green_threshold
+    orange_floor = resolved_profile.orange_floor
 
-    lines = [
-        f"Executive IT Leadership Daily Job Digest — {now_ist.strftime('%A, %d %b %Y')}",
-    ]
+    green_jobs = [j for j in delta_jobs if int(j.get("match_score", 0)) > green_thr]
+    orange_jobs = [j for j in delta_jobs if orange_floor <= int(j.get("match_score", 0)) <= green_thr]
+
+    lines = [f"{resolved_profile.profile_name} — {now_ist.strftime('%A, %d %b %Y')}"]
     if is_consolidated:
         lines.extend(
             [
-                "NOTE: 0 new relevant roles (>80%) were posted today; hence sharing the consolidated summary of open relevant roles.",
-                f"Consolidated Open Roles (>80%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)",
+                f"NOTE: 0 new relevant roles (>{min_score}%) were posted today; hence sharing the consolidated summary of active/open relevant roles.",
+                f"Consolidated Open Roles (>{min_score}%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)",
             ]
         )
     else:
         lines.append(
-            f"Net-New Roles (>80%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)"
+            f"Net-New Roles (>{min_score}%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)"
         )
 
-    lines.extend(["", "=== GREEN FLAG MATCHES (ABOVE 85%) ==="])
+    lines.extend(["", f"=== GREEN FLAG MATCHES (ABOVE {green_thr}%) ==="])
     if not green_jobs:
         lines.append("None on file." if is_consolidated else "None today.")
     for job in green_jobs:
         lines.extend(
             [
-                f"- [{job['match_score']}%] {job['title']} | {job['organization']}",
-                f"  Location: {job['city']}, {job['region']} | Status: {job.get('posted_freshness', 'Last 7 days')}",
+                f"- [{job['match_score']}% | {job.get('status', STATUS_ACTIVE)}] {job['title']} | {job['organization']}",
+                f"  Location: {job['city']}, {job['region']} | {job.get('posted_freshness', 'Last 7 days')}",
                 f"  Comp: {job['salary_inr']} | Eff. Tax: {job['tax_rate']}",
                 f"  Fit: {job['reason']}",
                 f"  Apply: {job['apply_url']}",
@@ -1207,14 +2051,14 @@ def build_newsletter_plaintext(
             ]
         )
 
-    lines.append("=== ORANGE FLAG MATCHES (81% TO 85%) ===")
+    lines.append(f"=== ORANGE FLAG MATCHES ({orange_floor}% TO {green_thr}%) ===")
     if not orange_jobs:
         lines.append("None on file." if is_consolidated else "None today.")
     for job in orange_jobs:
         lines.extend(
             [
-                f"- [{job['match_score']}%] {job['title']} | {job['organization']}",
-                f"  Location: {job['city']}, {job['region']} | Status: {job.get('posted_freshness', 'Last 7 days')}",
+                f"- [{job['match_score']}% | {job.get('status', STATUS_ACTIVE)}] {job['title']} | {job['organization']}",
+                f"  Location: {job['city']}, {job['region']} | {job.get('posted_freshness', 'Last 7 days')}",
                 f"  Comp: {job['salary_inr']} | Eff. Tax: {job['tax_rate']}",
                 f"  Fit: {job['reason']}",
                 f"  Apply: {job['apply_url']}",
@@ -1222,11 +2066,13 @@ def build_newsletter_plaintext(
             ]
         )
 
+    lines.append("---")
+    if excel_filename:
+        lines.append(f"Attached Excel Tracker: {excel_filename}")
     lines.extend(
         [
-            "---",
             f"Active Locations Scouted: {format_locations_inline(active_locations)}",
-            "Grey (40%-80%) and Red (<40%) roles were auto-filtered and saved to job_agent.db.",
+            f"Grey (40%-{min_score}%) and Red (<40%) roles were auto-filtered and saved to job_agent.db.",
         ]
     )
     return "\n".join(lines)
@@ -1239,28 +2085,32 @@ def send_newsletter_email(
     gmail_app_password: str | None = None,
     db_path: Path | None = None,
     is_consolidated: bool = False,
+    profile: SearchProfile | None = None,
+    attachment_path: Path | None = None,
 ) -> bool:
-    """Send the formatted HTML newsletter via Gmail SMTP SSL (port 465).
-
-    If zero net-new Green/Orange (>80%) roles are found today and db_path is provided,
-    automatically loads previously saved relevant (>80%) open roles from SQLite
-    and sends a consolidated summary with a "0 new roles posted today" note.
-    """
-    qualifying = [j for j in delta_jobs if int(j.get("match_score", 0)) > 80]
+    """Send the formatted HTML newsletter (with optional per-profile Excel attachment) via Gmail SMTP SSL."""
+    resolved_profile = profile or _build_default_exec_profile(active_locations)
+    qualifying = [j for j in delta_jobs if int(j.get("match_score", 0)) > resolved_profile.min_match_score]
     consolidated_mode = is_consolidated
 
     if not qualifying and not consolidated_mode:
         if db_path is not None:
-            qualifying = get_consolidated_relevant_jobs(db_path=db_path)
+            qualifying = get_consolidated_relevant_jobs(db_path=db_path, profile=resolved_profile)
             consolidated_mode = True
             logger.info(
-                "Zero net-new Green/Orange (>80%%) roles found today. "
+                "[%s] Zero net-new (>%d%%) roles found today. "
                 "Sending consolidated summary of %d open relevant roles from %s.",
+                resolved_profile.profile_id,
+                resolved_profile.min_match_score,
                 len(qualifying),
                 db_path.name,
             )
         else:
-            logger.info("Zero net-new Green/Orange (>80%) roles found today. Skipping email delivery.")
+            logger.info(
+                "[%s] Zero net-new (>%d%%) roles found today. Skipping email delivery.",
+                resolved_profile.profile_id,
+                resolved_profile.min_match_score,
+            )
             return False
 
     sender = (gmail_user or os.getenv("GMAIL_USER", "")).strip()
@@ -1268,73 +2118,98 @@ def send_newsletter_email(
     if not sender or not app_password:
         raise ValueError("GMAIL_USER and GMAIL_APP_PASSWORD must be configured to send email.")
 
+    recipients = resolved_profile.recipients or [sender]
     now_ist = datetime.now(IST)
-    green_count = sum(1 for j in qualifying if int(j.get("match_score", 0)) > 85)
+    green_count = sum(1 for j in qualifying if int(j.get("match_score", 0)) > resolved_profile.green_threshold)
     orange_count = len(qualifying) - green_count
 
     if consolidated_mode:
         subject = (
-            f"IT Leadership Job Digest ({now_ist.strftime('%d %b %Y')}): "
+            f"{resolved_profile.profile_name} ({now_ist.strftime('%d %b %Y')}): "
             f"0 New Roles — {len(qualifying)} Consolidated Open Role{'s' if len(qualifying) != 1 else ''} "
             f"[{green_count} Green, {orange_count} Orange]"
         )
     else:
         subject = (
-            f"IT Leadership Job Digest ({now_ist.strftime('%d %b %Y')}): "
+            f"{resolved_profile.profile_name} ({now_ist.strftime('%d %b %Y')}): "
             f"{len(qualifying)} New Role{'s' if len(qualifying) != 1 else ''} "
             f"[{green_count} Green, {orange_count} Orange]"
         )
 
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject
-    msg["From"] = f"Executive Job Digest Agent <{sender}>"
-    msg["To"] = sender
-
+    excel_name = attachment_path.name if (attachment_path and attachment_path.exists()) else None
     plain_body = build_newsletter_plaintext(
-        qualifying, active_locations, digest_date=now_ist, is_consolidated=consolidated_mode
+        qualifying,
+        active_locations,
+        digest_date=now_ist,
+        is_consolidated=consolidated_mode,
+        profile=resolved_profile,
+        excel_filename=excel_name,
     )
     html_body = build_newsletter_html(
-        qualifying, active_locations, digest_date=now_ist, is_consolidated=consolidated_mode
+        qualifying,
+        active_locations,
+        digest_date=now_ist,
+        is_consolidated=consolidated_mode,
+        profile=resolved_profile,
+        excel_filename=excel_name,
     )
 
-    msg.attach(MIMEText(plain_body, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    msg = MIMEMultipart("mixed")
+    msg["Subject"] = subject
+    msg["From"] = f"Job Digest Agent <{sender}>"
+    msg["To"] = ", ".join(recipients)
+
+    alt_part = MIMEMultipart("alternative")
+    alt_part.attach(MIMEText(plain_body, "plain", "utf-8"))
+    alt_part.attach(MIMEText(html_body, "html", "utf-8"))
+    msg.attach(alt_part)
+
+    if attachment_path and attachment_path.exists():
+        part = MIMEBase(
+            "application",
+            "vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        part.set_payload(attachment_path.read_bytes())
+        encoders.encode_base64(part)
+        part.add_header("Content-Disposition", "attachment", filename=attachment_path.name)
+        msg.attach(part)
 
     logger.info(
-        "Sending %s HTML digest (%d roles) to %s via Gmail SMTP SSL...",
+        "[%s] Sending %s HTML digest (%d roles, attachment=%s) to %s via Gmail SMTP SSL...",
+        resolved_profile.profile_id,
         "consolidated" if consolidated_mode else "net-new",
         len(qualifying),
-        sender,
+        excel_name or "none",
+        ", ".join(recipients),
     )
     with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30) as server:
         server.login(sender, app_password)
-        server.sendmail(sender, [sender], msg.as_string())
+        server.sendmail(sender, recipients, msg.as_string())
 
-    logger.info("Digest email delivered successfully.")
+    logger.info("[%s] Digest email delivered successfully.", resolved_profile.profile_id)
     return True
 
 
 # ---------------------------------------------------------------------------
-# Main Entrypoint
+# Per-Profile Pipeline & Main Entrypoint
 # ---------------------------------------------------------------------------
 
 
-def main() -> None:
-    """Execute the daily scouting, deduplication, and email delivery pipeline."""
-    if load_dotenv is not None:
-        load_dotenv(BASE_DIR / ".env")
+def run_profile_pipeline(
+    profile: SearchProfile,
+    db_path: Path = DEFAULT_DB_PATH,
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+) -> dict[str, Any]:
+    """Run scouting, deduplication, live expiry checks, Excel export, and email for one profile."""
+    logger.info("=== Running profile: %s (%s) ===", profile.profile_id, profile.profile_name)
 
-    logger.info("Starting Daily Executive IT Leadership Job Digest Agent...")
-
-    active_locations = load_active_locations()
-    init_db(DEFAULT_DB_PATH).close()
-    seen_keys = get_seen_job_keys(DEFAULT_DB_PATH)
-
-    scouted_jobs = scout_and_flag_jobs(active_locations, seen_keys=seen_keys)
-    delta_jobs, stats = filter_delta_and_persist(scouted_jobs, db_path=DEFAULT_DB_PATH)
+    seen_keys = get_seen_job_keys(db_path=db_path, profile_id=profile.profile_id)
+    scouted_jobs = scout_and_flag_jobs(profile, seen_keys=seen_keys)
+    delta_jobs, stats = filter_delta_and_persist(scouted_jobs, db_path=db_path, profile=profile)
 
     logger.info(
-        "Delta summary | scouted=%d | duplicates_skipped=%d | new_green=%d | new_orange=%d | new_grey=%d | new_red=%d",
+        "[%s] Delta summary | scouted=%d | duplicates_skipped=%d | new_green=%d | new_orange=%d | new_grey=%d | new_red=%d",
+        profile.profile_id,
         stats["total_scouted"],
         stats["duplicates_skipped"],
         stats["new_green"],
@@ -1343,8 +2218,47 @@ def main() -> None:
         stats["new_red"],
     )
 
-    send_newsletter_email(delta_jobs, active_locations, db_path=DEFAULT_DB_PATH)
-    logger.info("Daily run complete.")
+    expiry_stats = check_and_update_job_statuses(profile=profile, db_path=db_path)
+    excel_path = export_profile_excel(profile=profile, db_path=db_path, output_dir=output_dir)
+
+    sent = send_newsletter_email(
+        delta_jobs=delta_jobs,
+        active_locations=profile.locations,
+        db_path=db_path,
+        profile=profile,
+        attachment_path=excel_path,
+    )
+    return {
+        "profile_id": profile.profile_id,
+        "delta_stats": stats,
+        "expiry_stats": expiry_stats,
+        "excel_path": str(excel_path),
+        "email_sent": sent,
+    }
+
+
+def main() -> None:
+    """Execute the multi-profile daily job scouting, tracking, and email delivery pipeline."""
+    if load_dotenv is not None:
+        load_dotenv(BASE_DIR / ".env")
+
+    logger.info("Starting Multi-Profile Daily Job Digest & Excel Tracker Agent...")
+    init_db(DEFAULT_DB_PATH).close()
+
+    profiles = load_search_profiles()
+    failures: list[str] = []
+
+    for profile in profiles:
+        try:
+            run_profile_pipeline(profile, db_path=DEFAULT_DB_PATH, output_dir=DEFAULT_OUTPUT_DIR)
+        except Exception as exc:
+            logger.exception("Profile '%s' failed: %s", profile.profile_id, exc)
+            failures.append(f"{profile.profile_id}: {exc}")
+
+    if failures:
+        raise RuntimeError(f"One or more search profiles failed: {'; '.join(failures)}")
+
+    logger.info("All %d active profile(s) completed successfully.", len(profiles))
 
 
 if __name__ == "__main__":

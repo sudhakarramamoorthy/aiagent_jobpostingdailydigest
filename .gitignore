@@ -12,12 +12,17 @@ env/
 .pytest_cache/
 .mypy_cache/
 
+# Excel temporary lock files
+~$*.xlsx
+~$*.xls
+
 # Editor / OS artifacts
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
 
-# NOTE: Do NOT ignore job_agent.db or locations.csv.
-# job_agent.db persists deduplication history across GitHub Actions runs.
-# locations.csv acts as the tracked fallback and template for target geographies.
+# NOTE: Do NOT ignore job_agent.db, job_search_config.xlsx, locations.csv, or output/*.xlsx.
+# - job_search_config.xlsx holds your multi-profile search criteria & target locations.
+# - job_agent.db persists per-profile deduplication & status history across runs.
+# - output/<profile_id>_jobs.xlsx stores each profile's live job tracker.

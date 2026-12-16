@@ -11,7 +11,7 @@ permissions:
 jobs:
   run-digest:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -28,24 +28,24 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Daily Executive Job Digest Agent
+      - name: Run Multi-Profile Daily Job Digest Agent
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          CONFIG_EXCEL_URL: ${{ secrets.CONFIG_EXCEL_URL }}
           LOCATIONS_SHEET_URL: ${{ secrets.LOCATIONS_SHEET_URL }}
         run: python agent.py
 
-      - name: Commit and push updated deduplication database
+      - name: Commit and push updated deduplication DB and Excel trackers
         run: |
-          if [ -f job_agent.db ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add job_agent.db
-            if ! git diff --cached --quiet; then
-              git commit -m "chore: update job_agent.db deduplication state [skip ci]"
-              git push
-            else
-              echo "No changes to job_agent.db; skipping commit."
-            fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          [ -f job_agent.db ] && git add job_agent.db
+          [ -d output ] && git add output/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update job_agent.db and per-profile Excel trackers [skip ci]"
+            git push
+          else
+            echo "No changes to job_agent.db or output trackers; skipping commit."
           fi

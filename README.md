@@ -1,89 +1,56 @@
-# Daily Executive IT Leadership Job Digest Agent
+# Multi-Profile Daily Job Digest & Excel Tracker Agent
 
-A zero-cost, automated Python 3.11+ AI agent that scouts live web job postings daily for senior IT leadership roles (**Director, Senior Director, Head of IT, Group CIO, CIO**), evaluates and scores them using free-tier **Gemini 3.5 Flash** (`google-genai`), deduplicates against a tracked SQLite history (`job_agent.db`), reads target cities dynamically from a published Google Sheet (with local `locations.csv` fallback), and emails a mobile-responsive HTML executive brief every morning at **7:45 AM IST**.
+A zero-cost, automated Python 3.11+ AI agent driven by an **Excel configuration workbook (`job_search_config.xlsx`)** that supports **multiple independent job searches**, each with its own target roles, domain criteria, geographies, match threshold, live Excel job tracker (`output/<profile_id>_jobs.xlsx`), portal expiry monitoring (`Active` / `About to Expire` / `Expired`), and dedicated email recipient(s).
 
 ---
 
-## Architecture & 4-Tier Relevance System
+## Architecture & Features
 
 | Component | Implementation |
 | :--- | :--- |
+| **Multi-Profile Config** | `job_search_config.xlsx` (`Profiles` + `Locations` + `Instructions` tabs) with optional `CONFIG_EXCEL_URL` Google Drive / Sheets override |
 | **Live Web Scouting** | Zero-cost collector (LinkedIn last-7-days public job search + `ddgs` multi-portal search across Naukri, Naukrigulf, Bayt, Indeed, Jobs.ch, Jobs.lu, Michael Page, Robert Walters) |
-| **Evaluation & Enrichment** | `google-genai` SDK (`gemini-3.5-flash`, free tier, structured JSON output; optional `USE_GEMINI_GROUNDING=true` for Tier 1 native Google Search grounding) |
-| **Dynamic Locations** | Published Google Sheet CSV (`LOCATIONS_SHEET_URL`) with automatic fallback to `locations.csv` |
-| **Deduplication Memory** | Local SQLite database (`job_agent.db`) keyed on normalized `organization + title + city` |
-| **Email Delivery** | Gmail SMTP SSL (`smtp.gmail.com:465`) delivering a responsive HTML + plain-text digest |
-| **Daily Scheduler** | Free `cron-job.org` daily trigger (`07:45 AM IST`, `Asia/Kolkata`) calling GitHub Actions `workflow_dispatch` + automatic commit/push of `job_agent.db` |
+| **Evaluation & Enrichment** | `google-genai` SDK (`gemini-3.5-flash`, free tier, structured JSON output) |
+| **Per-Profile Deduplication** | SQLite (`job_agent.db`, keyed by `(profile_id, job_key)`) — suppressed Grey/Red roles are logged in SQLite so your Excel tracker stays clean |
+| **Live Expiry Tracking** | Re-checks live job URLs daily and marks status as **`Active`**, **`About to Expire`** (explicit closing date `<= 3 days` or open `>= 14 days`), or **`Expired`** (`404`/`410` or portal closed banner) |
+| **Output Excel Trackers** | Styled `output/<profile_id>_jobs.xlsx` per active profile (with `Date_Added`, color-coded `Status`, clickable `Apply_URL`s, and a `Summary` tab), attached directly to each profile's email |
+| **Isolated Email Delivery** | Gmail SMTP SSL (`smtp.gmail.com:465`) sends each profile's HTML digest + its own `.xlsx` attachment strictly to that profile's `Recipient_Email`(s) |
+| **Daily Scheduler** | Free `cron-job.org` daily trigger (`07:45 AM IST`, `Asia/Kolkata`) calling GitHub Actions `workflow_dispatch` + automatic commit/push of `job_agent.db` & `output/` |
 
-### Automated 4-Tier Flagging
+### Default 4-Tier Relevance System (Configurable per Profile in Excel)
 
-| Tier | Score | Criteria | Action |
-| :--- | :---: | :--- | :--- |
-| 🟢 **GREEN** | `86 – 100` | Retail, Omnichannel, POS/OMS, or Retail ERP leadership (Director / Head of IT / CIO) in an active target location | **Included in Email** — Top Priority section |
-| 🟠 **ORANGE** | `81 – 85` | Enterprise Applications, Digital Transformation, or Regional Head of IT at Director+ level | **Included in Email** — Strong Contenders section |
-| ⚪ **GREY** | `40 – 80` | Borderline scope, adjacent industry, or partial domain fit | Suppressed from email; saved to `job_agent.db` |
-| 🔴 **RED** | `0 – 39` | Hands-on infra/EUC heavy, Manager/Associate Director seniority, or mandatory non-English fluency | Suppressed from email; saved to `job_agent.db` |
+| Tier | Score (Default) | Action |
+| :--- | :---: | :--- |
+| 🟢 **GREEN** | `> Green_Threshold` (`86–100`) | **Included in Email & Excel Tracker** — Top Priority |
+| 🟠 **ORANGE** | `Min_Match_Score+1` to `Green_Threshold` (`81–85`) | **Included in Email & Excel Tracker** — Strong Contenders |
+| ⚪ **GREY** | `40 – Min_Match_Score` (`40–80`) | Suppressed from email & Excel; saved in `job_agent.db` |
+| 🔴 **RED** | `0 – 39` | Suppressed from email & Excel; saved in `job_agent.db` |
 
-> If zero net-new Green or Orange (`>80%`) roles are discovered on a given day, the agent automatically sends a **Consolidated Open Roles** summary of all previously saved relevant (`>80%`) roles from the last 14 days, headed by a clear *"0 New Roles Posted Today"* status note.
-
----
-
-## Setup Guide
-
-### 1. Create a Google AI Studio API Key (`GEMINI_API_KEY`)
-1. Go to [Google AI Studio](https://aistudio.google.com/apikey) and sign in with your Google account.
-2. Click **Create API key** (100% free tier works out of the box with `gemini-3.5-flash`).
-3. Copy the generated key for your `.env` file and GitHub Secrets.
-
-### 2. Publish Your Dynamic Locations Google Sheet (`LOCATIONS_SHEET_URL`)
-You can add new hubs (e.g., **Chennai**, **Hyderabad**) or pause a city anytime without touching code:
-1. Create a new Google Sheet and import `locations.csv` (or create three columns with exact headers: `Country / Region`, `City / Hub`, `Active`).
-2. Set `Active` to `YES` for every city you want scouted, or change it to `NO` to pause a hub.
-   - To add a new city such as Chennai, simply add a row: `India | Chennai | YES`.
-3. Publish the sheet as CSV:
-   - Go to **File → Share → Publish to web**.
-   - Select your sheet tab, choose **Comma-separated values (.csv)**, and click **Publish**.
-   - Copy the resulting URL (or use `https://docs.google.com/spreadsheets/d/<SHEET_ID>/export?format=csv&gid=0` if link-sharing is set to *Anyone with the link can view*).
-4. Leave `LOCATIONS_SHEET_URL` blank if you prefer to rely solely on the repository's local `locations.csv`.
-
-### 3. Generate a Gmail App Password (`GMAIL_USER` & `GMAIL_APP_PASSWORD`)
-1. Ensure **2-Step Verification** is enabled on your Google Account ([myaccount.google.com/security](https://myaccount.google.com/security)).
-2. Visit [Google App Passwords](https://myaccount.google.com/apppasswords).
-3. Enter an app name (e.g., `Executive Job Digest Agent`) and click **Create**.
-4. Copy the 16-character App Password (spaces can be removed) — do **not** use your regular Gmail login password.
-
-### 4. Push to a Private GitHub Repo & Configure Actions Secrets
-1. Create a **private** repository on GitHub and push this project:
-   ```bash
-   git init
-   git add .
-   git commit -m "Initial commit: Daily Executive IT Leadership Job Digest Agent"
-   git branch -M main
-   git remote add origin https://github.com/<your-username>/<your-private-repo>.git
-   git push -u origin main
-   ```
-2. In your GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret** and add:
-   - `GEMINI_API_KEY` — Your Google AI Studio API key
-   - `GMAIL_USER` — Your Gmail address (used as both sender and recipient)
-   - `GMAIL_APP_PASSWORD` — Your 16-character Gmail App Password
-   - `LOCATIONS_SHEET_URL` — *(Optional)* Your published Google Sheet / Drive CSV URL
-3. Confirm Actions has write permission (already declared via `permissions: contents: write` in `.github/workflows/daily_digest.yml`) so it can commit updated `job_agent.db` state after each run.
-4. Trigger a manual test immediately under **Actions → Daily Executive IT Leadership Job Digest → Run workflow**.
+> **Zero-New-Roles Consolidated Fallback:** If a profile has `0` net-new qualifying roles on a given morning, the agent automatically sends a **Consolidated Open Roles** summary of all currently **`Active`** and **`About to Expire`** roles (excluding `Expired` roles), headed by a *"Daily Status Note: 0 New Roles Posted Today"* banner, with the updated `<profile_id>_jobs.xlsx` attached.
 
 ---
 
-## Local Development & Dry-Run
+## Managing Multiple Job Searches (`job_search_config.xlsx`)
 
-```bash
-python -m venv .venv
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
-# macOS / Linux:      source .venv/bin/activate
+Open `job_search_config.xlsx` in Excel (or Google Sheets if using `CONFIG_EXCEL_URL`):
 
-pip install -r requirements.txt
-cp .env.example .env
-# Edit .env with your keys, then run:
-python agent.py
-```
+1. **`Profiles` tab:**
+   - Profile 1 (`exec_it_leadership`) is active (`Active = YES`) and configured for your Executive IT Leadership (Retail / ERP / Enterprise Apps, `>80%`) search.
+   - Profile 2 (`profile_2_sample`) is pre-scaffolded as a template (`Active = NO`). To activate a second completely unrelated search for a different recipient:
+     1. Edit the `profile_2_sample` row (change `Profile_ID`, `Profile_Name`, `Recipient_Email`, `Target_Seniority_Roles`, `Excluded_Roles`, `Core_Domain_Profile`, `Negative_Filters`, `Search_Keywords`, `Min_Match_Score`).
+     2. Update its matching rows in the **`Locations`** tab with the same `Profile_ID`.
+     3. Flip `Active` to **`YES`** and push to GitHub (or save in Google Drive if using `CONFIG_EXCEL_URL`).
+2. **Privacy Isolation:** Each active profile writes to its own `output/<profile_id>_jobs.xlsx` and emails **only** its own `Recipient_Email`(s), so Recipient B never sees Recipient A's roles.
+
+---
+
+## GitHub Actions Secrets
+
+Configure these under **Settings → Secrets and variables → Actions**:
+- `GEMINI_API_KEY` — Google AI Studio free-tier API key
+- `GMAIL_USER` — Gmail sender address (also default recipient when `Recipient_Email` is blank)
+- `GMAIL_APP_PASSWORD` — 16-letter Gmail App Password
+- `CONFIG_EXCEL_URL` — *(Optional)* Public/shared Google Drive or Google Sheets URL for `job_search_config.xlsx`
 
 ---
 
@@ -91,13 +58,15 @@ python agent.py
 
 ```text
 .
-├── .github/
-│   └── workflows/
-│       └── daily_digest.yml   # Daily 7:45 AM IST cron + job_agent.db auto-commit
-├── .env.example               # Environment variable template
-├── .gitignore                 # Ignores .env/.venv; intentionally tracks job_agent.db & locations.csv
-├── README.md                  # Setup and usage documentation
-├── agent.py                   # Core scouting, 4-tier flagging, SQLite dedup, & HTML mailer
-├── locations.csv              # Local fallback & Google Sheet template (includes Chennai)
-└── requirements.txt           # google-genai, python-dotenv, ddgs
+├── .github/workflows/daily_digest.yml   # GitHub Actions workflow (triggered at 7:45 AM IST via cron-job.org)
+├── output/
+│   └── <profile_id>_jobs.xlsx           # Per-profile live Excel tracker (Date_Added, Status, clickable URLs)
+├── .env.example                         # Local environment variable template
+├── .gitignore                           # Ignores .env/.venv/~$*.xlsx; tracks config, DB & output trackers
+├── README.md                            # Setup and multi-profile documentation
+├── agent.py                             # Multi-profile scouting, expiry checker, Excel exporter & mailer
+├── job_agent.db                         # Per-profile SQLite deduplication & status history
+├── job_search_config.xlsx               # Master Excel configuration (Profiles, Locations, Instructions)
+├── locations.csv                        # Legacy fallback location list
+└── requirements.txt                     # google-genai, python-dotenv, ddgs, openpyxl
 ```
