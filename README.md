@@ -20,11 +20,11 @@ A zero-cost, automated Python 3.11+ AI agent that scouts live web job postings d
 | Tier | Score | Criteria | Action |
 | :--- | :---: | :--- | :--- |
 | 🟢 **GREEN** | `86 – 100` | Retail, Omnichannel, POS/OMS, or Retail ERP leadership (Director / Head of IT / CIO) in an active target location | **Included in Email** — Top Priority section |
-| 🟠 **ORANGE** | `70 – 85` | Enterprise Applications, Digital Transformation, or Regional Head of IT at Director+ level | **Included in Email** — Strong Contenders section |
-| ⚪ **GREY** | `40 – 69` | Borderline scope, adjacent industry, or partial domain fit | Suppressed from email; saved to `job_agent.db` |
+| 🟠 **ORANGE** | `81 – 85` | Enterprise Applications, Digital Transformation, or Regional Head of IT at Director+ level | **Included in Email** — Strong Contenders section |
+| ⚪ **GREY** | `40 – 80` | Borderline scope, adjacent industry, or partial domain fit | Suppressed from email; saved to `job_agent.db` |
 | 🔴 **RED** | `0 – 39` | Hands-on infra/EUC heavy, Manager/Associate Director seniority, or mandatory non-English fluency | Suppressed from email; saved to `job_agent.db` |
 
-> If zero net-new Green or Orange roles are discovered on a given day, the agent automatically sends a **Consolidated Open Roles** summary of all previously saved relevant (`>=70%`) roles from the last 14 days, headed by a clear *"0 New Roles Posted Today"* status note.
+> If zero net-new Green or Orange (`>80%`) roles are discovered on a given day, the agent automatically sends a **Consolidated Open Roles** summary of all previously saved relevant (`>80%`) roles from the last 14 days, headed by a clear *"0 New Roles Posted Today"* status note.
 
 ---
 

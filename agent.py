@@ -287,7 +287,7 @@ def get_consolidated_relevant_jobs(
     db_path: Path = DEFAULT_DB_PATH,
     lookback_days: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Return all relevant (>=70%) open roles stored in SQLite for consolidated fallback digests."""
+    """Return all relevant (>80%) open roles stored in SQLite for consolidated fallback digests."""
     if not db_path.exists():
         return []
 
@@ -307,7 +307,7 @@ def get_consolidated_relevant_jobs(
                        match_score, flag, reason, salary_inr, tax_rate,
                        apply_url, created_at
                 FROM seen_jobs
-                WHERE match_score >= 70 AND created_at >= ?
+                WHERE match_score > 80 AND created_at >= ?
                 ORDER BY match_score DESC, created_at DESC, organization ASC
                 """,
                 (cutoff_iso,),
@@ -319,7 +319,7 @@ def get_consolidated_relevant_jobs(
                        match_score, flag, reason, salary_inr, tax_rate,
                        apply_url, created_at
                 FROM seen_jobs
-                WHERE match_score >= 70
+                WHERE match_score > 80
                 ORDER BY match_score DESC, created_at DESC, organization ASC
                 """
             ).fetchall()
@@ -376,7 +376,7 @@ def determine_flag(match_score: int) -> str:
     """Deterministically assign 4-tier flag from integer match_score (0-100)."""
     if match_score > 85:
         return "GREEN"
-    if match_score >= 70:
+    if match_score > 80:
         return "ORANGE"
     if match_score >= 40:
         return "GREY"
@@ -388,7 +388,7 @@ def filter_delta_and_persist(
     db_path: Path = DEFAULT_DB_PATH,
     conn: sqlite3.Connection | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Deduplicate jobs against SQLite, persist all net-new roles, and return >=70% delta."""
+    """Deduplicate jobs against SQLite, persist all net-new roles, and return >80% delta."""
     owns_conn = conn is None
     if conn is None:
         conn = init_db(db_path)
@@ -443,7 +443,7 @@ def filter_delta_and_persist(
             )
 
             stats[f"new_{flag.lower()}"] += 1
-            if score >= 70:
+            if score > 80:
                 email_candidates.append(job)
 
         if rows_to_insert:
@@ -734,8 +734,8 @@ Do NOT invent, hallucinate, or fabricate job postings or URLs. Only include real
 ## AUTOMATED 4-TIER SCORING RUBRIC (0 to 100)
 Assign an integer `match_score` (0–100) and deterministic `flag`:
 - **GREEN (`match_score` 86–100):** High-conviction match — Retail, Omnichannel, POS/OMS, or Retail ERP leadership at Director / Senior Director / Head of IT / Group CIO / CIO level in an active target location.
-- **ORANGE (`match_score` 70–85):** Strong match — Enterprise Applications, Digital Transformation, or Regional Head of IT role at Director+ level in an active target location.
-- **GREY (`match_score` 40–69):** Borderline scope, adjacent industry, or partial fit.
+- **ORANGE (`match_score` 81–85):** Strong match — Enterprise Applications, Digital Transformation, or Regional Head of IT role at Director+ level in an active target location.
+- **GREY (`match_score` 40–80):** Borderline scope, adjacent industry, or partial fit (suppressed from email).
 - **RED (`match_score` 0–39):** Irrelevant — hands-on infrastructure/EUC heavy, Manager/Associate Director seniority, or mandatory non-English language requirement.
 
 ## ENRICHMENT REQUIREMENTS PER JOB
@@ -1027,11 +1027,11 @@ def build_newsletter_html(
     digest_date: datetime | None = None,
     is_consolidated: bool = False,
 ) -> str:
-    """Render the complete executive HTML newsletter for net-new or consolidated >=70% roles."""
+    """Render the complete executive HTML newsletter for net-new or consolidated >80% roles."""
     now_ist = digest_date or datetime.now(IST)
     date_label = now_ist.strftime("%A, %d %b %Y")
     green_jobs = [j for j in delta_jobs if int(j.get("match_score", 0)) > 85]
-    orange_jobs = [j for j in delta_jobs if 70 <= int(j.get("match_score", 0)) <= 85]
+    orange_jobs = [j for j in delta_jobs if 81 <= int(j.get("match_score", 0)) <= 85]
     total_count = len(green_jobs) + len(orange_jobs)
 
     if green_jobs:
@@ -1057,9 +1057,9 @@ def build_newsletter_html(
         )
     else:
         empty_orange_msg = (
-            "No consolidated Orange Flag (70%&ndash;85%) open roles on file."
+            "No consolidated Orange Flag (81%&ndash;85%) open roles on file."
             if is_consolidated
-            else "No net-new Orange Flag (70%&ndash;85%) roles detected today."
+            else "No net-new Orange Flag (81%&ndash;85%) roles detected today."
         )
         orange_cards = (
             '<div style="padding:14px 16px;background-color:#f8fafc;border:1px dashed #cbd5e1;'
@@ -1070,7 +1070,7 @@ def build_newsletter_html(
         header_summary_html = (
             f'{html.escape(date_label)} &nbsp;&bull;&nbsp; '
             f'<strong style="color:#fde68a;">0 New Roles Today</strong> &nbsp;&bull;&nbsp; '
-            f'Consolidated Open Roles: <strong style="color:#ffffff;">{total_count}</strong> '
+            f'Consolidated Open Roles (&gt;80% Fit): <strong style="color:#ffffff;">{total_count}</strong> '
             f'({len(green_jobs)} Green &middot; {len(orange_jobs)} Orange)'
         )
         consolidated_banner_html = (
@@ -1080,7 +1080,7 @@ def build_newsletter_html(
             '&#8505;&#65039; Daily Status Note: 0 New Roles Posted Today'
             "</div>"
             '<div style="font-size:13px;line-height:1.5;color:#1e40af;">'
-            "No net-new executive IT leadership roles (&ge;70% match) were posted since the last digest. "
+            "No net-new executive IT leadership roles (&gt;80% match) were posted since the last digest. "
             f"Hence sharing the consolidated summary of <strong>{total_count} open relevant "
             f'role{"s" if total_count != 1 else ""}</strong> previously identified across your active target hubs.'
             "</div>"
@@ -1089,7 +1089,7 @@ def build_newsletter_html(
     else:
         header_summary_html = (
             f'{html.escape(date_label)} &nbsp;&bull;&nbsp; '
-            f'<strong style="color:#ffffff;">{total_count} Net-New Role{"s" if total_count != 1 else ""} (&ge;70% Fit)</strong> '
+            f'<strong style="color:#ffffff;">{total_count} Net-New Role{"s" if total_count != 1 else ""} (&gt;80% Fit)</strong> '
             f'&nbsp;({len(green_jobs)} Green &middot; {len(orange_jobs)} Orange)'
         )
         consolidated_banner_html = ""
@@ -1138,7 +1138,7 @@ def build_newsletter_html(
 
               <!-- Section 2: Orange Flag -->
               <div style="font-size:16px;font-weight:700;color:#9a3412;margin:22px 0 4px 0;">
-                &#128992; Orange Flag Matches &mdash; 70% to 85%
+                &#128992; Orange Flag Matches &mdash; 81% to 85%
               </div>
               <div style="font-size:12.5px;color:#64748b;margin:0 0 14px 0;">
                 Strong Contenders: Enterprise Applications, Digital Transformation &amp; Regional Head of IT roles.
@@ -1153,7 +1153,7 @@ def build_newsletter_html(
               <div style="font-weight:700;color:#1e293b;margin-bottom:4px;">Active Target Locations Scouted:</div>
               <div style="margin-bottom:10px;">{locations_summary}</div>
               <div style="color:#64748b;">
-                Deduplication is active via <code>job_agent.db</code>. Borderline Grey Flag (40%&ndash;69%) and irrelevant Red Flag (&lt;40%) postings were automatically suppressed from this email and logged to prevent re-evaluation.
+                Deduplication is active via <code>job_agent.db</code>. Borderline Grey Flag (40%&ndash;80%) and irrelevant Red Flag (&lt;40%) postings were automatically suppressed from this email and logged to prevent re-evaluation.
               </div>
             </td>
           </tr>
@@ -1175,7 +1175,7 @@ def build_newsletter_plaintext(
     """Build a clean plain-text fallback version of the executive digest."""
     now_ist = digest_date or datetime.now(IST)
     green_jobs = [j for j in delta_jobs if int(j.get("match_score", 0)) > 85]
-    orange_jobs = [j for j in delta_jobs if 70 <= int(j.get("match_score", 0)) <= 85]
+    orange_jobs = [j for j in delta_jobs if 81 <= int(j.get("match_score", 0)) <= 85]
 
     lines = [
         f"Executive IT Leadership Daily Job Digest — {now_ist.strftime('%A, %d %b %Y')}",
@@ -1183,13 +1183,13 @@ def build_newsletter_plaintext(
     if is_consolidated:
         lines.extend(
             [
-                "NOTE: 0 new relevant roles (>=70%) were posted today; hence sharing the consolidated summary of open relevant roles.",
-                f"Consolidated Open Roles (>=70%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)",
+                "NOTE: 0 new relevant roles (>80%) were posted today; hence sharing the consolidated summary of open relevant roles.",
+                f"Consolidated Open Roles (>80%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)",
             ]
         )
     else:
         lines.append(
-            f"Net-New Roles (>=70%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)"
+            f"Net-New Roles (>80%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)"
         )
 
     lines.extend(["", "=== GREEN FLAG MATCHES (ABOVE 85%) ==="])
@@ -1207,7 +1207,7 @@ def build_newsletter_plaintext(
             ]
         )
 
-    lines.append("=== ORANGE FLAG MATCHES (70% TO 85%) ===")
+    lines.append("=== ORANGE FLAG MATCHES (81% TO 85%) ===")
     if not orange_jobs:
         lines.append("None on file." if is_consolidated else "None today.")
     for job in orange_jobs:
@@ -1226,7 +1226,7 @@ def build_newsletter_plaintext(
         [
             "---",
             f"Active Locations Scouted: {format_locations_inline(active_locations)}",
-            "Grey (40%-69%) and Red (<40%) roles were auto-filtered and saved to job_agent.db.",
+            "Grey (40%-80%) and Red (<40%) roles were auto-filtered and saved to job_agent.db.",
         ]
     )
     return "\n".join(lines)
@@ -1242,11 +1242,11 @@ def send_newsletter_email(
 ) -> bool:
     """Send the formatted HTML newsletter via Gmail SMTP SSL (port 465).
 
-    If zero net-new Green/Orange roles are found today and db_path is provided,
-    automatically loads previously saved relevant (>=70%) open roles from SQLite
+    If zero net-new Green/Orange (>80%) roles are found today and db_path is provided,
+    automatically loads previously saved relevant (>80%) open roles from SQLite
     and sends a consolidated summary with a "0 new roles posted today" note.
     """
-    qualifying = [j for j in delta_jobs if int(j.get("match_score", 0)) >= 70]
+    qualifying = [j for j in delta_jobs if int(j.get("match_score", 0)) > 80]
     consolidated_mode = is_consolidated
 
     if not qualifying and not consolidated_mode:
@@ -1254,13 +1254,13 @@ def send_newsletter_email(
             qualifying = get_consolidated_relevant_jobs(db_path=db_path)
             consolidated_mode = True
             logger.info(
-                "Zero net-new Green/Orange (>=70%%) roles found today. "
+                "Zero net-new Green/Orange (>80%%) roles found today. "
                 "Sending consolidated summary of %d open relevant roles from %s.",
                 len(qualifying),
                 db_path.name,
             )
         else:
-            logger.info("Zero net-new Green/Orange (>=70%) roles found today. Skipping email delivery.")
+            logger.info("Zero net-new Green/Orange (>80%) roles found today. Skipping email delivery.")
             return False
 
     sender = (gmail_user or os.getenv("GMAIL_USER", "")).strip()
