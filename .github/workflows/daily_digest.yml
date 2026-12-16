@@ -33,6 +33,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          CONFIG_EXCEL_URLS: ${{ secrets.CONFIG_EXCEL_URLS }}
           CONFIG_EXCEL_URL: ${{ secrets.CONFIG_EXCEL_URL }}
           LOCATIONS_SHEET_URL: ${{ secrets.LOCATIONS_SHEET_URL }}
         run: python agent.py

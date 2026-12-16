@@ -45,12 +45,14 @@ except ImportError:  # pragma: no cover - optional when env vars are preloaded
 # ---------------------------------------------------------------------------
 
 BASE_DIR = Path(__file__).resolve().parent
+CONFIG_DIR = BASE_DIR / "config"
 LOCAL_CONFIG_EXCEL_PATH = BASE_DIR / "job_search_config.xlsx"
 LOCAL_LOCATIONS_PATH = BASE_DIR / "locations.csv"
 DEFAULT_DB_PATH = BASE_DIR / "job_agent.db"
 DEFAULT_OUTPUT_DIR = BASE_DIR / "output"
 
-DEFAULT_PROFILE_ID = "exec_it_leadership"
+DEFAULT_PROFILE_ID = "Job_Digest_Criteria#1"
+LEGACY_DEFAULT_PROFILE_ID = "exec_it_leadership"
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
 GEMINI_TEMPERATURE = 0.2
 HTTP_TIMEOUT_SECONDS = 20
@@ -154,13 +156,14 @@ class SearchProfile:
     search_keywords: list[str] = field(default_factory=list)
     comp_format: str = "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)"
     locations: dict[str, list[str]] = field(default_factory=dict)
+    source_config: str = "config/Job_Digest_Criteria#1.xlsx"
 
     @property
     def orange_floor(self) -> int:
         return self.min_match_score + 1
 
     def output_excel_path(self, output_dir: Path = DEFAULT_OUTPUT_DIR) -> Path:
-        safe_id = re.sub(r"[^a-zA-Z0-9_-]+", "_", self.profile_id).strip("_") or "profile"
+        safe_id = re.sub(r"[^a-zA-Z0-9_#-]+", "_", self.profile_id).strip("_") or "profile"
         return output_dir / f"{safe_id}_jobs.xlsx"
 
 
@@ -348,22 +351,32 @@ def _read_excel_sheet_as_dicts(ws: Any) -> list[dict[str, str]]:
     return records
 
 
-def _parse_config_workbook(wb: Any) -> list[SearchProfile]:
-    """Parse `Profiles` and `Locations` tabs from an openpyxl workbook into active SearchProfiles."""
+def _parse_config_workbook(
+    wb: Any,
+    default_profile_id: str | None = None,
+    source_label: str = "",
+) -> list[SearchProfile]:
+    """Parse a per-criteria (`Profile` + `Locations`) or multi-profile (`Profiles` + `Locations`) Excel workbook."""
     sheet_name_map = {name.strip().lower(): name for name in wb.sheetnames}
-    profiles_sheet_name = sheet_name_map.get("profiles")
+    profiles_sheet_name = sheet_name_map.get("profile") or sheet_name_map.get("profiles")
     locations_sheet_name = sheet_name_map.get("locations")
 
     if not profiles_sheet_name or not locations_sheet_name:
         raise ValueError(
-            f"Config Excel must contain 'Profiles' and 'Locations' tabs. Found: {wb.sheetnames}"
+            f"Config Excel must contain 'Profile' (or 'Profiles') and 'Locations' tabs. Found: {wb.sheetnames}"
         )
 
     profile_rows = _read_excel_sheet_as_dicts(wb[profiles_sheet_name])
     location_rows = _read_excel_sheet_as_dicts(wb[locations_sheet_name])
 
-    # Group active locations by profile_id
+    # Determine implicit single-profile ID when Locations rows omit Profile_ID
+    inferred_pid = (default_profile_id or "").strip()
+    if not inferred_pid and len(profile_rows) == 1:
+        inferred_pid = profile_rows[0].get("profile_id", "").strip()
+
+    # Group active locations by profile_id (or implicit single-file profile_id)
     locs_by_profile: dict[str, dict[str, list[str]]] = {}
+    unscoped_locs: dict[str, list[str]] = {}
     for row in location_rows:
         active = row.get("active", "").strip().upper()
         if active != "YES":
@@ -381,9 +394,12 @@ def _parse_config_workbook(wb: Any) -> list[SearchProfile]:
             or row.get("city")
             or ""
         ).strip()
-        if not (pid and region and city):
+        if not (region and city):
             continue
-        region_map = locs_by_profile.setdefault(pid, {})
+        if pid:
+            region_map = locs_by_profile.setdefault(pid, {})
+        else:
+            region_map = unscoped_locs
         cities = region_map.setdefault(region, [])
         if city not in cities:
             cities.append(city)
@@ -394,7 +410,7 @@ def _parse_config_workbook(wb: Any) -> list[SearchProfile]:
     for row in profile_rows:
         if row.get("active", "").strip().upper() != "YES":
             continue
-        pid = row.get("profile_id", "").strip()
+        pid = row.get("profile_id", "").strip() or inferred_pid
         if not pid:
             continue
 
@@ -436,7 +452,8 @@ def _parse_config_workbook(wb: Any) -> list[SearchProfile]:
             top_titles = [t.strip() for t in target_roles.split(",") if t.strip()][:3]
             keywords = [" OR ".join(top_titles)]
 
-        profile_locs = locs_by_profile.get(pid, {})
+        # Prefer profile_id-scoped locations, falling back to file-scoped Locations tab
+        profile_locs = locs_by_profile.get(pid) or unscoped_locs
         if not profile_locs:
             logger.warning("Skipping active profile '%s' because it has 0 active locations in Locations tab.", pid)
             continue
@@ -455,30 +472,46 @@ def _parse_config_workbook(wb: Any) -> list[SearchProfile]:
                 search_keywords=keywords,
                 comp_format=comp_format,
                 locations=profile_locs,
+                source_config=source_label or f"config/{pid}.xlsx",
             )
         )
 
     return active_profiles
 
 
+def _natural_sort_key(path: Path) -> list[Any]:
+    return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", path.name)]
+
+
 def load_search_profiles(
     config_excel_url: str | None = None,
+    config_dir: Path = CONFIG_DIR,
     local_excel_path: Path = LOCAL_CONFIG_EXCEL_PATH,
 ) -> list[SearchProfile]:
-    """Load active SearchProfiles from CONFIG_EXCEL_URL (optional Google Drive/Sheets override)
-    or local `job_search_config.xlsx`. Falls back to legacy single-profile `locations.csv`
-    if no config Excel exists.
+    """Auto-discover active SearchProfiles from:
+      1. Optional CONFIG_EXCEL_URLS / CONFIG_EXCEL_URL (one or more comma/newline-separated Google Drive/Sheets URLs)
+      2. All `*.xlsx` files inside `config/` (e.g. `Job_Digest_Criteria#1.xlsx`, `#2.xlsx`, `#3.xlsx`...)
+      3. Legacy root `job_search_config.xlsx` or `locations.csv` fallback.
     """
     from openpyxl import load_workbook
 
-    remote_url = (
-        config_excel_url if config_excel_url is not None else os.getenv("CONFIG_EXCEL_URL", "")
-    ).strip()
+    profiles: list[SearchProfile] = []
+    seen_profile_ids: set[str] = set()
 
-    if remote_url and remote_url.lower().startswith(("http://", "https://")):
+    # 1. Optional remote Google Drive / Sheets config URLs
+    if config_excel_url is not None:
+        raw_urls = config_excel_url.strip()
+    else:
+        raw_urls = (os.getenv("CONFIG_EXCEL_URLS", "") or os.getenv("CONFIG_EXCEL_URL", "")).strip()
+
+    remote_urls = [u.strip() for u in re.split(r"[,\n;]+", raw_urls) if u.strip()]
+    for idx, remote_url in enumerate(remote_urls, start=1):
+        if not remote_url.lower().startswith(("http://", "https://")):
+            logger.warning("Ignoring invalid remote config URL: %s", remote_url)
+            continue
         resolved_url = _normalize_remote_excel_url(remote_url)
         try:
-            logger.info("Fetching multi-profile config workbook from CONFIG_EXCEL_URL...")
+            logger.info("Fetching remote config workbook #%d from URL...", idx)
             req = urllib.request.Request(
                 resolved_url,
                 headers={"User-Agent": "ExecutiveJobDigestAgent/2.0"},
@@ -489,28 +522,64 @@ def load_search_profiles(
                     raise ValueError(f"Unexpected HTTP status {status}")
                 raw_bytes = resp.read()
             wb = load_workbook(io.BytesIO(raw_bytes), data_only=True)
-            profiles = _parse_config_workbook(wb)
-            if profiles:
-                logger.info("Loaded %d active search profile(s) from CONFIG_EXCEL_URL.", len(profiles))
-                return profiles
-            logger.warning("Remote CONFIG_EXCEL_URL had 0 active profiles; falling back to local Excel.")
+            for p in _parse_config_workbook(wb, source_label=f"remote_config#{idx}.xlsx"):
+                if p.profile_id not in seen_profile_ids:
+                    seen_profile_ids.add(p.profile_id)
+                    profiles.append(p)
         except Exception as exc:
-            logger.warning("Could not load CONFIG_EXCEL_URL (%s); falling back to %s.", exc, local_excel_path.name)
+            logger.warning("Could not load remote config URL #%d (%s).", idx, exc)
 
+    if profiles:
+        logger.info(
+            "Loaded %d active profile(s) from remote config URL(s): %s",
+            len(profiles),
+            [p.profile_id for p in profiles],
+        )
+        return profiles
+
+    # 2. Auto-discover all per-criteria Excel files in config/*.xlsx
+    if config_dir.exists() and config_dir.is_dir():
+        excel_files = sorted(
+            [p for p in config_dir.glob("*.xlsx") if not p.name.startswith("~$")],
+            key=_natural_sort_key,
+        )
+        if excel_files:
+            for xlsx_path in excel_files:
+                try:
+                    wb = load_workbook(xlsx_path, data_only=True)
+                    parsed = _parse_config_workbook(
+                        wb,
+                        default_profile_id=xlsx_path.stem,
+                        source_label=f"{config_dir.name}/{xlsx_path.name}",
+                    )
+                    for p in parsed:
+                        if p.profile_id not in seen_profile_ids:
+                            seen_profile_ids.add(p.profile_id)
+                            profiles.append(p)
+                except Exception as exc:
+                    logger.warning("Skipping config file %s due to parse error: %s", xlsx_path.name, exc)
+
+            if profiles:
+                logger.info(
+                    "Auto-discovered %d active profile(s) from %d file(s) in %s/: %s",
+                    len(profiles),
+                    len(excel_files),
+                    config_dir.name,
+                    [p.profile_id for p in profiles],
+                )
+                return profiles
+            raise ValueError(f"Found {len(excel_files)} Excel file(s) in {config_dir}, but 0 have Active=YES.")
+
+    # 3. Legacy single-workbook fallback
     if local_excel_path.exists():
         wb = load_workbook(local_excel_path, data_only=True)
-        profiles = _parse_config_workbook(wb)
+        profiles = _parse_config_workbook(wb, source_label=local_excel_path.name)
         if profiles:
-            logger.info(
-                "Loaded %d active search profile(s) from %s: %s",
-                len(profiles),
-                local_excel_path.name,
-                [p.profile_id for p in profiles],
-            )
+            logger.info("Loaded %d active profile(s) from %s.", len(profiles), local_excel_path.name)
             return profiles
         raise ValueError(f"No active (Active=YES) search profiles found in {local_excel_path}")
 
-    logger.warning("%s not found; falling back to legacy single-profile locations.csv mode.", local_excel_path.name)
+    logger.warning("No config/*.xlsx found; falling back to legacy single-profile locations.csv mode.")
     return [_build_default_exec_profile(load_active_locations())]
 
 
@@ -613,6 +682,26 @@ def init_db(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
         for col_name, col_def in additions.items():
             if col_name not in existing_cols:
                 conn.execute(f"ALTER TABLE seen_jobs ADD COLUMN {col_name} {col_def}")
+        # Rename legacy default profile_id ('exec_it_leadership') -> 'Job_Digest_Criteria#1' safely
+        legacy_count = conn.execute(
+            "SELECT COUNT(*) FROM seen_jobs WHERE profile_id = ?",
+            (LEGACY_DEFAULT_PROFILE_ID,),
+        ).fetchone()[0]
+        if legacy_count:
+            conn.execute(
+                "UPDATE OR IGNORE seen_jobs SET profile_id = ? WHERE profile_id = ?",
+                (DEFAULT_PROFILE_ID, LEGACY_DEFAULT_PROFILE_ID),
+            )
+            conn.execute(
+                "DELETE FROM seen_jobs WHERE profile_id = ?",
+                (LEGACY_DEFAULT_PROFILE_ID,),
+            )
+            logger.info(
+                "Re-linked %d historic rows from '%s' to '%s'.",
+                legacy_count,
+                LEGACY_DEFAULT_PROFILE_ID,
+                DEFAULT_PROFILE_ID,
+            )
         conn.commit()
 
     return conn
@@ -1991,7 +2080,7 @@ def build_newsletter_html(
               <div style="font-weight:700;color:#1e293b;margin-bottom:4px;">Active Target Locations Scouted:</div>
               <div style="margin-bottom:10px;">{locations_summary}</div>
               <div style="color:#64748b;">
-                Configured via <code>job_search_config.xlsx</code> (Profile: <code>{html.escape(resolved_profile.profile_id)}</code>).
+                Configured via <code>{html.escape(resolved_profile.source_config)}</code> (Profile: <code>{html.escape(resolved_profile.profile_id)}</code>).
                 Deduplication is active via <code>job_agent.db</code>; Grey (40%&ndash;{min_score}%) and Red (&lt;40%) postings were auto-suppressed.
               </div>
             </td>
