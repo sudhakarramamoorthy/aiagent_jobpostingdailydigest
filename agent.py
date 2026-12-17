@@ -2042,7 +2042,7 @@ def build_newsletter_html(
           <tr>
             <td style="background-color:#0f172a;padding:26px 24px;color:#ffffff;">
               <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#94a3b8;margin-bottom:6px;">
-                Daily Job Digest &bull; 7:45 AM IST
+                Daily Job Digest
               </div>
               <h1 style="margin:0 0 10px 0;font-size:21px;font-weight:700;line-height:1.25;color:#ffffff;">
                 {profile_title}
