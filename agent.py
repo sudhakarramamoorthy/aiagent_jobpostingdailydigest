@@ -1702,7 +1702,8 @@ def _validate_and_normalize_job(
 
     is_excluded_title = False
     for phrase in excluded_phrases:
-        pat = re.compile(rf"\b{re.escape(phrase).replace(r'\ ', r'\s+')}\b", re.IGNORECASE)
+        escaped_phrase = re.escape(phrase).replace(r"\ ", r"\s+")
+        pat = re.compile(rf"\b{escaped_phrase}\b", re.IGNORECASE)
         if not pat.search(title):
             continue
         # Multi-word explicit exclusions (e.g. "Associate Director") always trigger;
