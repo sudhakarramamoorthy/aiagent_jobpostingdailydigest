@@ -1,0 +1,1240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Job Digest Studio</title>
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Job Digest" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --slate-900: #0f172a;
+      --slate-800: #1e293b;
+      --slate-700: #334155;
+      --slate-500: #64748b;
+      --slate-300: #cbd5e1;
+      --slate-200: #e2e8f0;
+      --primary: #2563eb;
+      --primary-dark: #1d4ed8;
+      --green-bg: #dcfce7;
+      --green-fg: #166534;
+      --amber-bg: #fef3c7;
+      --amber-fg: #92400e;
+      --orange-bg: #ffedd5;
+      --orange-fg: #9a3412;
+      --red-bg: #fee2e2;
+      --red-fg: #991b1b;
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--slate-900);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.45;
+      overscroll-behavior-y: contain;
+    }
+
+    /* Fixed Mobile Header */
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: var(--slate-900);
+      color: #ffffff;
+      padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.25);
+    }
+    .header-title { font-size: 17px; font-weight: 700; letter-spacing: -0.2px; }
+    .header-sub { font-size: 11.5px; color: #94a3b8; }
+    .header-actions { display: flex; gap: 8px; align-items: center; }
+
+    .icon-btn {
+      background: #1e293b;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .icon-btn:active { background: #334155; }
+
+    /* Main Scroll Area */
+    .main {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 14px 14px calc(86px + env(safe-area-inset-bottom));
+    }
+    .hidden { display: none !important; }
+
+    /* Install Banner */
+    .install-banner {
+      background: linear-gradient(135deg, #1d4ed8, #2563eb);
+      color: #ffffff;
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--slate-200);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      margin-bottom: 12px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .criteria-card { cursor: pointer; transition: transform 0.1s ease, border-color 0.15s ease; }
+    .criteria-card:active { transform: scale(0.99); border-color: var(--primary); }
+
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 4px 0 12px;
+      gap: 10px;
+    }
+    .section-title { font-size: 16px; font-weight: 800; color: var(--slate-900); margin: 0; }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .b-active { background: var(--green-bg); color: var(--green-fg); }
+    .b-paused { background: #e2e8f0; color: #475569; }
+    .b-about { background: var(--amber-bg); color: var(--amber-fg); }
+    .b-expired { background: var(--red-bg); color: var(--red-fg); }
+    .b-green { background: var(--green-bg); color: var(--green-fg); }
+    .b-orange { background: var(--orange-bg); color: var(--orange-fg); }
+    .b-blue { background: #dbeafe; color: #1e40af; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: 1px solid var(--slate-300);
+      background: var(--surface);
+      color: var(--slate-800);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      min-height: 42px;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: #ffffff; }
+    .btn-primary:active:not(:disabled) { background: var(--primary-dark); }
+    .btn-success { background: #16a34a; border-color: #16a34a; color: #ffffff; }
+    .btn-danger { background: #ffffff; border-color: #fecaca; color: #b91c1c; }
+    .btn-sm { padding: 7px 11px; font-size: 12.5px; min-height: 34px; border-radius: 8px; }
+    .btn-block { width: 100%; }
+
+    /* Forms */
+    .field { margin-bottom: 13px; }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--slate-700);
+      margin-bottom: 5px;
+    }
+    .muted { font-size: 12px; color: var(--slate-500); font-weight: 400; }
+
+    input[type="text"], input[type="number"], input[type="password"], textarea, select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--slate-300);
+      border-radius: 10px;
+      font-size: 15px; /* >=15px avoids iOS Safari zoom */
+      font-family: inherit;
+      color: var(--slate-900);
+      background: #ffffff;
+    }
+    input:focus, textarea:focus, select:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    }
+    textarea { min-height: 82px; resize: vertical; }
+
+    /* Switch */
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border: 1px solid var(--slate-200);
+      border-radius: 10px;
+      background: var(--surface-alt);
+    }
+    .switch-row input[type="checkbox"] {
+      width: 22px;
+      height: 22px;
+      accent-color: #16a34a;
+      cursor: pointer;
+    }
+
+    /* Location Row */
+    .loc-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto auto;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .loc-row input[type="text"] { padding: 8px 9px; font-size: 13.5px; }
+    .loc-row input[type="checkbox"] { width: 20px; height: 20px; accent-color: #16a34a; }
+
+    /* Chips & KPIs */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .kpi-box {
+      background: var(--surface);
+      border: 1px solid var(--slate-200);
+      border-radius: 12px;
+      padding: 10px 8px;
+      text-align: center;
+    }
+    .kpi-num { font-size: 20px; font-weight: 800; }
+    .kpi-lbl { font-size: 10.5px; color: var(--slate-500); font-weight: 600; }
+
+    .chip-row { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; }
+    .chip {
+      border: 1px solid var(--slate-300);
+      background: var(--surface);
+      color: var(--slate-700);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .chip.active { background: var(--slate-900); border-color: var(--slate-900); color: #ffffff; }
+
+    /* Job Card */
+    .job-card {
+      background: var(--surface);
+      border: 1px solid var(--slate-200);
+      border-left: 5px solid #16a34a;
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .job-card.orange { border-left-color: #ea580c; }
+    .job-title { font-size: 15px; font-weight: 800; color: var(--slate-900); margin-bottom: 2px; }
+    .job-org { font-size: 13.5px; font-weight: 600; color: var(--slate-700); margin-bottom: 6px; }
+    .pill-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+    .job-reason { font-size: 13px; color: var(--slate-700); margin: 8px 0 12px; }
+
+    /* Fixed Bottom Mobile Navigation */
+    .bottom-nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 60;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(10px);
+      border-top: 1px solid var(--slate-200);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      padding: 6px 8px calc(8px + env(safe-area-inset-bottom));
+    }
+    .nav-btn {
+      background: transparent;
+      border: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      padding: 6px 4px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--slate-500);
+      cursor: pointer;
+      border-radius: 10px;
+    }
+    .nav-btn .ico { font-size: 19px; line-height: 1.1; }
+    .nav-btn.active { color: var(--primary); background: #eff6ff; }
+
+    /* Toast */
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(78px + env(safe-area-inset-bottom));
+      transform: translateX(-50%) translateY(14px);
+      max-width: calc(100vw - 28px);
+      background: var(--slate-900);
+      color: #ffffff;
+      padding: 11px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.3);
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.2s ease;
+      z-index: 100;
+      text-align: center;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #toast.error { background: #991b1b; }
+    #toast.success { background: #166534; }
+
+    .run-item {
+      padding: 10px 0;
+      border-top: 1px solid var(--slate-200);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .run-item:first-child { border-top: none; padding-top: 0; }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <div class="header-title">Job Digest Studio</div>
+      <div id="repoSubtitle" class="header-sub">GitHub Cloud Mobile App</div>
+    </div>
+    <div class="header-actions">
+      <button id="refreshAllBtn" class="icon-btn" title="Refresh from GitHub">&#8635; Sync</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <div id="installBanner" class="install-banner hidden">
+      <div style="font-size:13px;"><strong>Install App</strong><br/>Add Job Digest Studio to your Home Screen</div>
+      <button id="installBtn" class="btn btn-sm" style="background:#ffffff;color:#1d4ed8;border:none;">Install</button>
+    </div>
+
+    <!-- VIEW 1: CRITERIA LIST -->
+    <section id="view-criteria-list">
+      <div class="section-head">
+        <h2 class="section-title">Search Criteria (<code>config/</code>)</h2>
+        <button id="newCriteriaBtn" class="btn btn-primary btn-sm">+ New Criteria</button>
+      </div>
+      <div id="tokenWarning" class="card hidden" style="background:#fffbeb;border-color:#fde68a;">
+        <div style="font-size:13px;color:#92400e;">
+          <strong>Connect GitHub Token to Save/Run:</strong> Go to the <strong>Run &amp; Setup</strong> tab and paste your fine-grained GitHub PAT (with <em>Contents</em> &amp; <em>Actions</em> Write permission).
+        </div>
+      </div>
+      <div id="criteriaListContainer">
+        <div class="card muted" style="text-align:center;padding:24px;">Loading criteria files from GitHub...</div>
+      </div>
+    </section>
+
+    <!-- VIEW 1B: CRITERIA EDITOR (SLIDE-IN DETAIL) -->
+    <section id="view-criteria-editor" class="hidden">
+      <div class="section-head">
+        <button id="backToListBtn" class="btn btn-sm">&larr; Back</button>
+        <div id="editorTitle" style="font-size:15px;font-weight:800;">Edit Criteria</div>
+      </div>
+
+      <form id="criteriaForm" class="card">
+        <div class="field">
+          <label for="f_profile_id">Profile ID <span class="muted">(file: config/&lt;ID&gt;.xlsx)</span></label>
+          <input type="text" id="f_profile_id" required placeholder="Job_Digest_Criteria#3" />
+        </div>
+        <div class="field">
+          <label for="f_profile_name">Display Title <span class="muted">(email subject &amp; header)</span></label>
+          <input type="text" id="f_profile_name" required placeholder="e.g. Executive IT Leadership" />
+        </div>
+        <div class="field">
+          <div class="switch-row">
+            <div>
+              <div style="font-size:13.5px;font-weight:700;">Active in Daily Cron</div>
+              <div id="f_active_hint" class="muted">YES — runs automatically at 10:00 AM IST</div>
+            </div>
+            <input type="checkbox" id="f_active" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="f_recipient_email">Recipient Email(s) <span class="muted">(comma-separated; blank = default)</span></label>
+          <input type="text" id="f_recipient_email" placeholder="person1@gmail.com, person2@gmail.com" />
+        </div>
+        <div class="field field-row">
+          <div>
+            <label for="f_min_score">Min Match % <span class="muted">(&gt; value)</span></label>
+            <input type="number" id="f_min_score" min="0" max="99" value="80" required />
+          </div>
+          <div>
+            <label for="f_green_thr">Green Flag % <span class="muted">(&gt; value)</span></label>
+            <input type="number" id="f_green_thr" min="0" max="99" value="85" required />
+          </div>
+        </div>
+        <div class="field">
+          <label for="f_target_roles">Target Seniority / Roles</label>
+          <textarea id="f_target_roles" rows="2" placeholder="Director, Senior Director, Head of IT, CIO"></textarea>
+        </div>
+        <div class="field">
+          <label for="f_excluded_roles">Excluded Roles</label>
+          <textarea id="f_excluded_roles" rows="2" placeholder="Manager, Associate Director, Intern, Junior"></textarea>
+        </div>
+        <div class="field">
+          <label for="f_core_domain">Core Domain &amp; Industry Criteria</label>
+          <textarea id="f_core_domain" rows="4" placeholder="Target industries, core platforms, skills, leadership scope..."></textarea>
+        </div>
+        <div class="field">
+          <label for="f_negative_filters">Negative Filters</label>
+          <textarea id="f_negative_filters" rows="3" placeholder="Domains, roles, or mandatory languages to suppress..."></textarea>
+        </div>
+        <div class="field">
+          <label for="f_keywords">Search Keywords <span class="muted">(semicolon-separated)</span></label>
+          <textarea id="f_keywords" rows="2" placeholder="Director of IT Retail OR ERP; Head of IT OR CIO"></textarea>
+        </div>
+        <div class="field">
+          <label for="f_comp_format">Compensation Display Format</label>
+          <input type="text" id="f_comp_format" placeholder="Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)" />
+        </div>
+
+        <div class="field" style="margin-top:16px;">
+          <div class="row-between" style="margin-bottom:8px;">
+            <label style="margin:0;">Target Locations</label>
+            <button type="button" id="addLocBtn" class="btn btn-sm">+ Add City</button>
+          </div>
+          <div id="locRows"></div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:18px;">
+          <button type="submit" id="saveCriteriaBtn" class="btn btn-success btn-block">&#128190; Save to GitHub (.xlsx)</button>
+          <button type="button" id="deleteCriteriaBtn" class="btn btn-danger btn-block">Delete Criteria File</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- VIEW 2: LIVE JOB TRACKER -->
+    <section id="view-jobs" class="hidden">
+      <div class="field">
+        <label for="jobsProfileSelect">Select Criteria Tracker</label>
+        <select id="jobsProfileSelect"></select>
+      </div>
+
+      <div class="kpi-strip">
+        <div class="kpi-box"><div id="kTotal" class="kpi-num">0</div><div class="kpi-lbl">Total</div></div>
+        <div class="kpi-box"><div id="kActive" class="kpi-num" style="color:#15803d;">0</div><div class="kpi-lbl">Active</div></div>
+        <div class="kpi-box"><div id="kAbout" class="kpi-num" style="color:#b45309;">0</div><div class="kpi-lbl">Expiring</div></div>
+        <div class="kpi-box"><div id="kExpired" class="kpi-num" style="color:#b91c1c;">0</div><div class="kpi-lbl">Expired</div></div>
+      </div>
+
+      <div class="chip-row" id="statusChips">
+        <button class="chip active" data-status="ALL">All</button>
+        <button class="chip" data-status="Active">Active</button>
+        <button class="chip" data-status="About to Expire">About to Expire</button>
+        <button class="chip" data-status="Expired">Expired</button>
+      </div>
+
+      <div class="field">
+        <input type="text" id="jobSearch" placeholder="Search title, company, city..." />
+      </div>
+
+      <div id="jobsListContainer">
+        <div class="card muted" style="text-align:center;padding:24px;">Loading jobs tracker from GitHub...</div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: RUN & SETUP -->
+    <section id="view-run" class="hidden">
+      <div class="card">
+        <div class="row-between" style="margin-bottom:10px;">
+          <div>
+            <div style="font-size:15px;font-weight:800;">On-Demand Cloud Run</div>
+            <div class="muted">Runs all active <code>config/*.xlsx</code> criteria on GitHub Actions</div>
+          </div>
+        </div>
+        <button id="triggerRunBtn" class="btn btn-primary btn-block">&#9654; Run Daily Digest Now</button>
+      </div>
+
+      <div class="card">
+        <div class="row-between" style="margin-bottom:10px;">
+          <div style="font-size:15px;font-weight:800;">Recent Cloud Runs</div>
+          <button id="refreshRunsBtn" class="btn btn-sm">&#8635; Refresh</button>
+        </div>
+        <div id="runsContainer" class="muted">Loading recent GitHub Actions runs...</div>
+      </div>
+
+      <div class="card">
+        <div style="font-size:15px;font-weight:800;margin-bottom:4px;">GitHub Connection Settings</div>
+        <div class="muted" style="margin-bottom:12px;">
+          Your GitHub PAT is stored <strong>only on this device</strong> (<code>localStorage</code>).
+          Create a Fine-Grained PAT for <code>aiagent_jobpostingdailydigest</code> with
+          <strong>Contents: Read and write</strong> + <strong>Actions: Read and write</strong>.
+        </div>
+        <div class="field field-row">
+          <div>
+            <label for="s_owner">GitHub Owner</label>
+            <input type="text" id="s_owner" />
+          </div>
+          <div>
+            <label for="s_branch">Branch</label>
+            <input type="text" id="s_branch" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="s_repo">Repository Name</label>
+          <input type="text" id="s_repo" />
+        </div>
+        <div class="field">
+          <label for="s_token">GitHub Personal Access Token (PAT)</label>
+          <input type="password" id="s_token" placeholder="github_pat_..." autocomplete="off" />
+        </div>
+        <div class="field-row">
+          <button id="saveSettingsBtn" class="btn btn-success">Save &amp; Test</button>
+          <button id="clearTokenBtn" class="btn btn-danger">Clear Token</button>
+        </div>
+      </div>
+
+      <div class="card" style="background:#f8fafc;">
+        <div style="font-size:14px;font-weight:800;margin-bottom:6px;">Install as Standalone Mobile App</div>
+        <div class="muted" style="font-size:12.5px;line-height:1.6;">
+          <strong>Android (Chrome):</strong> Tap the <code>&#8942;</code> menu &rarr; <strong>Add to Home screen</strong> &rarr; <strong>Install</strong>.<br/>
+          <strong>iPhone (Safari):</strong> Tap the <strong>Share</strong> icon &rarr; <strong>Add to Home Screen</strong>.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-view="criteria"><span class="ico">&#9881;</span>Criteria</button>
+    <button class="nav-btn" data-view="jobs"><span class="ico">&#128188;</span>Jobs</button>
+    <button class="nav-btn" data-view="run"><span class="ico">&#9889;</span>Run &amp; Setup</button>
+  </nav>
+
+  <div id="toast"></div>
+
+  <script>
+    const DEFAULTS = {
+      owner: "sudhakarramamoorthy",
+      repo: "aiagent_jobpostingdailydigest",
+      branch: "main",
+      token: "",
+    };
+
+    const state = {
+      settings: loadSettings(),
+      criteria: [],
+      editing: null,
+      isNew: false,
+      jobsCache: [],
+      statusFilter: "ALL",
+      activeView: "criteria",
+      deferredPrompt: null,
+    };
+
+    function loadSettings() {
+      try {
+        const saved = JSON.parse(localStorage.getItem("jd_pwa_settings") || "{}");
+        return { ...DEFAULTS, ...saved };
+      } catch {
+        return { ...DEFAULTS };
+      }
+    }
+
+    function persistSettings() {
+      localStorage.setItem("jd_pwa_settings", JSON.stringify(state.settings));
+      updateHeaderMeta();
+    }
+
+    function updateHeaderMeta() {
+      document.getElementById("repoSubtitle").textContent =
+        `${state.settings.owner}/${state.settings.repo} (${state.settings.branch})`;
+      document.getElementById("tokenWarning").classList.toggle("hidden", !!state.settings.token);
+    }
+
+    function toast(msg, type = "info") {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "show" + (type === "error" ? " error" : type === "success" ? " success" : "");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.className = ""; }, 4200);
+    }
+
+    function esc(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function encodeRepoPath(path) {
+      return path.split("/").map(encodeURIComponent).join("/");
+    }
+
+    async function ghFetch(apiPath, options = {}) {
+      const headers = {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(options.headers || {}),
+      };
+      if (state.settings.token) {
+        headers.Authorization = `Bearer ${state.settings.token}`;
+      }
+      const url = `https://api.github.com${apiPath}`;
+      const resp = await fetch(url, { ...options, headers, cache: "no-store" });
+      if (resp.status === 204) return null;
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const detail = data.message || `GitHub HTTP ${resp.status}`;
+        throw new Error(detail);
+      }
+      return data;
+    }
+
+    // ------------------------------------------------------------------
+    // Excel Parsing / Building via SheetJS (100% compatible with agent.py)
+    // ------------------------------------------------------------------
+    function sheetToLowerDicts(ws) {
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+      if (!rows.length) return [];
+      const headers = rows[0].map((h) => String(h || "").trim().toLowerCase());
+      const out = [];
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i];
+        if (!r || !r.some((c) => String(c || "").trim() !== "")) continue;
+        const obj = {};
+        headers.forEach((h, idx) => {
+          if (h) obj[h] = String(r[idx] ?? "").trim();
+        });
+        out.push(obj);
+      }
+      return out;
+    }
+
+    function parseCriteriaWorkbook(base64Content, filename, sha) {
+      const wb = XLSX.read(base64Content.replace(/\s+/g, ""), { type: "base64" });
+      const nameMap = {};
+      wb.SheetNames.forEach((n) => { nameMap[n.trim().toLowerCase()] = n; });
+      const pName = nameMap.profile || nameMap.profiles;
+      const lName = nameMap.locations;
+      if (!pName || !lName) throw new Error(`${filename} missing Profile/Locations tabs`);
+
+      const pRows = sheetToLowerDicts(wb.Sheets[pName]);
+      const lRows = sheetToLowerDicts(wb.Sheets[lName]);
+      const row = pRows[0] || {};
+      const stem = filename.replace(/\.xlsx$/i, "");
+
+      const locations = lRows
+        .map((r) => ({
+          region: (r["country / region"] || r["country/region"] || r.region || "").trim(),
+          city: (r["city / hub"] || r["city/hub"] || r.city || "").trim(),
+          active: (r.active || "YES").trim().toUpperCase() === "YES",
+        }))
+        .filter((l) => l.region || l.city);
+
+      return {
+        profile_id: (row.profile_id || stem).trim(),
+        profile_name: (row.profile_name || stem).trim(),
+        active: (row.active || "NO").trim().toUpperCase() === "YES",
+        recipient_email: (row.recipient_email || "").trim(),
+        min_match_score: Number(row.min_match_score || 80),
+        green_threshold: Number(row.green_threshold || 85),
+        target_roles: (row.target_seniority_roles || row.target_roles || "").trim(),
+        excluded_roles: (row.excluded_roles || "").trim(),
+        core_domain_profile: (row.core_domain_profile || "").trim(),
+        negative_filters: (row.negative_filters || "").trim(),
+        search_keywords: (row.search_keywords || "").trim(),
+        comp_format: (row.comp_format || "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)").trim(),
+        locations,
+        filename,
+        sha,
+      };
+    }
+
+    function buildCriteriaWorkbookBase64(c) {
+      const wb = XLSX.utils.book_new();
+      const profileSheet = XLSX.utils.aoa_to_sheet([
+        [
+          "Profile_ID", "Profile_Name", "Active", "Recipient_Email",
+          "Min_Match_Score", "Green_Threshold", "Target_Seniority_Roles",
+          "Excluded_Roles", "Core_Domain_Profile", "Negative_Filters",
+          "Search_Keywords", "Comp_Format",
+        ],
+        [
+          c.profile_id, c.profile_name, c.active ? "YES" : "NO", c.recipient_email,
+          c.min_match_score, c.green_threshold, c.target_roles,
+          c.excluded_roles, c.core_domain_profile, c.negative_filters,
+          c.search_keywords, c.comp_format,
+        ],
+      ]);
+      XLSX.utils.book_append_sheet(wb, profileSheet, "Profile");
+
+      const locAoa = [["Country / Region", "City / Hub", "Active"]];
+      c.locations.forEach((l) => locAoa.push([l.region, l.city, l.active ? "YES" : "NO"]));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(locAoa), "Locations");
+
+      const helpAoa = [
+        ["Topic", "Notes"],
+        ["Updated via Mobile PWA", `Saved from Job Digest Mobile Studio on ${new Date().toISOString()}.`],
+      ];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(helpAoa), "Instructions");
+
+      return XLSX.write(wb, { bookType: "xlsx", type: "base64" });
+    }
+
+    // ------------------------------------------------------------------
+    // GitHub Data Loaders
+    // ------------------------------------------------------------------
+    async function loadCriteriaFromGitHub() {
+      const box = document.getElementById("criteriaListContainer");
+      box.innerHTML = `<div class="card muted" style="text-align:center;padding:24px;">Loading config/*.xlsx from GitHub...</div>`;
+      try {
+        const { owner, repo, branch } = state.settings;
+        const dirEntries = await ghFetch(`/repos/${owner}/${repo}/contents/config?ref=${encodeURIComponent(branch)}`);
+        const xlsxFiles = (Array.isArray(dirEntries) ? dirEntries : [])
+          .filter((f) => f.type === "file" && /\.xlsx$/i.test(f.name) && !f.name.startsWith("~$"))
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+        const loaded = [];
+        for (const f of xlsxFiles) {
+          const encPath = encodeRepoPath(f.path);
+          const fileObj = await ghFetch(`/repos/${owner}/${repo}/contents/${encPath}?ref=${encodeURIComponent(branch)}`);
+          loaded.push(parseCriteriaWorkbook(fileObj.content, f.name, fileObj.sha));
+        }
+        state.criteria = loaded;
+        renderCriteriaList();
+        populateJobsSelector();
+      } catch (err) {
+        box.innerHTML = `<div class="card" style="color:#991b1b;">Could not load configs: ${esc(err.message)}</div>`;
+      }
+    }
+
+    function renderCriteriaList() {
+      const box = document.getElementById("criteriaListContainer");
+      if (!state.criteria.length) {
+        box.innerHTML = `<div class="card muted" style="text-align:center;padding:24px;">No config/*.xlsx files found. Tap <strong>+ New Criteria</strong> to create one.</div>`;
+        return;
+      }
+      box.innerHTML = "";
+      state.criteria.forEach((c) => {
+        const activeLocs = c.locations.filter((l) => l.active).length;
+        const card = document.createElement("div");
+        card.className = "card criteria-card";
+        card.innerHTML = `
+          <div class="row-between" style="margin-bottom:4px;">
+            <strong style="font-size:14.5px;">${esc(c.profile_id)}</strong>
+            <span class="badge ${c.active ? "b-active" : "b-paused"}">${c.active ? "ACTIVE" : "PAUSED"}</span>
+          </div>
+          <div style="font-size:13.5px;font-weight:600;color:#334155;margin-bottom:6px;">${esc(c.profile_name)}</div>
+          <div class="muted">&gt;${c.min_match_score}% match &bull; ${activeLocs} active hub${activeLocs !== 1 ? "s" : ""}</div>
+          <div class="muted" style="margin-top:2px;">&#9993; ${esc(c.recipient_email || "Default GMAIL_USER")}</div>
+        `;
+        card.addEventListener("click", () => openEditor(c, false));
+        box.appendChild(card);
+      });
+    }
+
+    // ------------------------------------------------------------------
+    // Criteria Editor
+    // ------------------------------------------------------------------
+    function addLocRow(region = "", city = "", active = true) {
+      const wrap = document.getElementById("locRows");
+      const div = document.createElement("div");
+      div.className = "loc-row";
+      div.innerHTML = `
+        <input type="text" class="lr-region" value="${esc(region)}" placeholder="Region (India)" />
+        <input type="text" class="lr-city" value="${esc(city)}" placeholder="City (Chennai)" />
+        <input type="checkbox" class="lr-active" ${active ? "checked" : ""} title="Active" />
+        <button type="button" class="btn btn-danger btn-sm lr-del">&times;</button>
+      `;
+      div.querySelector(".lr-del").addEventListener("click", () => div.remove());
+      wrap.appendChild(div);
+    }
+
+    function openEditor(c, isNew) {
+      state.editing = c;
+      state.isNew = isNew;
+      document.getElementById("view-criteria-list").classList.add("hidden");
+      document.getElementById("view-criteria-editor").classList.remove("hidden");
+
+      document.getElementById("editorTitle").textContent = isNew ? `New: ${c.profile_id}` : `Edit: ${c.profile_id}`;
+      const idInput = document.getElementById("f_profile_id");
+      idInput.value = c.profile_id;
+      idInput.readOnly = !isNew;
+
+      document.getElementById("f_profile_name").value = c.profile_name;
+      document.getElementById("f_active").checked = !!c.active;
+      updateActiveHint();
+      document.getElementById("f_recipient_email").value = c.recipient_email;
+      document.getElementById("f_min_score").value = c.min_match_score;
+      document.getElementById("f_green_thr").value = c.green_threshold;
+      document.getElementById("f_target_roles").value = c.target_roles;
+      document.getElementById("f_excluded_roles").value = c.excluded_roles;
+      document.getElementById("f_core_domain").value = c.core_domain_profile;
+      document.getElementById("f_negative_filters").value = c.negative_filters;
+      document.getElementById("f_keywords").value = c.search_keywords;
+      document.getElementById("f_comp_format").value = c.comp_format;
+
+      const wrap = document.getElementById("locRows");
+      wrap.innerHTML = "";
+      (c.locations && c.locations.length ? c.locations : [{ region: "India", city: "Bengaluru", active: true }])
+        .forEach((l) => addLocRow(l.region, l.city, l.active));
+
+      document.getElementById("deleteCriteriaBtn").classList.toggle("hidden", isNew);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function closeEditor() {
+      document.getElementById("view-criteria-editor").classList.add("hidden");
+      document.getElementById("view-criteria-list").classList.remove("hidden");
+    }
+
+    function updateActiveHint() {
+      const on = document.getElementById("f_active").checked;
+      document.getElementById("f_active_hint").textContent = on
+        ? "YES — runs automatically at 10:00 AM IST"
+        : "NO — paused (skipped by daily cron)";
+    }
+    document.getElementById("f_active").addEventListener("change", updateActiveHint);
+    document.getElementById("backToListBtn").addEventListener("click", closeEditor);
+    document.getElementById("addLocBtn").addEventListener("click", () => addLocRow("", "", true));
+
+    document.getElementById("newCriteriaBtn").addEventListener("click", () => {
+      let n = 1;
+      const existing = new Set(state.criteria.map((c) => c.profile_id));
+      while (existing.has(`Job_Digest_Criteria#${n}`)) n++;
+      const pid = `Job_Digest_Criteria#${n}`;
+      openEditor(
+        {
+          profile_id: pid,
+          profile_name: `Job Digest Criteria #${n}`,
+          active: true,
+          recipient_email: "",
+          min_match_score: 80,
+          green_threshold: 85,
+          target_roles: "",
+          excluded_roles: "Intern, Trainee, Junior, Entry Level",
+          core_domain_profile: "",
+          negative_filters: "",
+          search_keywords: "",
+          comp_format: "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)",
+          locations: [{ region: "India", city: "Bengaluru", active: true }],
+          filename: `${pid}.xlsx`,
+          sha: null,
+        },
+        true
+      );
+    });
+
+    document.getElementById("criteriaForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.settings.token) {
+        toast("Add your GitHub PAT in the 'Run & Setup' tab first.", "error");
+        switchView("run");
+        return;
+      }
+
+      const pid = document.getElementById("f_profile_id").value.trim();
+      if (!/^[a-zA-Z0-9_#-]{2,64}$/.test(pid)) {
+        toast("Profile ID may only use letters, numbers, _, -, #.", "error");
+        return;
+      }
+
+      const locations = [];
+      document.querySelectorAll("#locRows .loc-row").forEach((r) => {
+        const region = r.querySelector(".lr-region").value.trim();
+        const city = r.querySelector(".lr-city").value.trim();
+        const active = r.querySelector(".lr-active").checked;
+        if (region && city) locations.push({ region, city, active });
+      });
+      if (!locations.length) {
+        toast("Add at least one target location.", "error");
+        return;
+      }
+
+      const payload = {
+        profile_id: pid,
+        profile_name: document.getElementById("f_profile_name").value.trim() || pid,
+        active: document.getElementById("f_active").checked,
+        recipient_email: document.getElementById("f_recipient_email").value.trim(),
+        min_match_score: Number(document.getElementById("f_min_score").value),
+        green_threshold: Number(document.getElementById("f_green_thr").value),
+        target_roles: document.getElementById("f_target_roles").value.trim(),
+        excluded_roles: document.getElementById("f_excluded_roles").value.trim(),
+        core_domain_profile: document.getElementById("f_core_domain").value.trim(),
+        negative_filters: document.getElementById("f_negative_filters").value.trim(),
+        search_keywords: document.getElementById("f_keywords").value.trim(),
+        comp_format: document.getElementById("f_comp_format").value.trim(),
+        locations,
+      };
+
+      const btn = document.getElementById("saveCriteriaBtn");
+      btn.disabled = true;
+      btn.textContent = "Saving to GitHub...";
+      try {
+        const { owner, repo, branch } = state.settings;
+        const filename = `${pid}.xlsx`;
+        const encPath = encodeRepoPath(`config/${filename}`);
+        const base64 = buildCriteriaWorkbookBase64(payload);
+
+        // Fetch latest SHA if file already exists
+        let currentSha = state.editing && !state.isNew ? state.editing.sha : null;
+        try {
+          const existing = await ghFetch(`/repos/${owner}/${repo}/contents/${encPath}?ref=${encodeURIComponent(branch)}`);
+          if (existing && existing.sha) currentSha = existing.sha;
+        } catch {
+          // New file
+        }
+
+        const body = {
+          message: `chore: update config/${filename} via Mobile PWA`,
+          content: base64,
+          branch,
+        };
+        if (currentSha) body.sha = currentSha;
+
+        await ghFetch(`/repos/${owner}/${repo}/contents/${encPath}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+        toast(`Saved config/${filename} to GitHub!`, "success");
+        await loadCriteriaFromGitHub();
+        closeEditor();
+      } catch (err) {
+        toast(`Save failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = "&#128190; Save to GitHub (.xlsx)";
+      }
+    });
+
+    document.getElementById("deleteCriteriaBtn").addEventListener("click", async () => {
+      if (!state.settings.token) {
+        toast("Add your GitHub PAT in 'Run & Setup' first.", "error");
+        return;
+      }
+      const c = state.editing;
+      if (!c || !confirm(`Delete config/${c.filename} from GitHub?`)) return;
+      try {
+        const { owner, repo, branch } = state.settings;
+        const encPath = encodeRepoPath(`config/${c.filename}`);
+        const latest = await ghFetch(`/repos/${owner}/${repo}/contents/${encPath}?ref=${encodeURIComponent(branch)}`);
+        await ghFetch(`/repos/${owner}/${repo}/contents/${encPath}`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: `chore: delete config/${c.filename} via Mobile PWA`,
+            sha: latest.sha,
+            branch,
+          }),
+        });
+        toast(`Deleted config/${c.filename}.`, "success");
+        await loadCriteriaFromGitHub();
+        closeEditor();
+      } catch (err) {
+        toast(`Delete failed: ${err.message}`, "error");
+      }
+    });
+
+    // ------------------------------------------------------------------
+    // Live Jobs Viewer (reads output/<Profile_ID>_jobs.xlsx from GitHub)
+    // ------------------------------------------------------------------
+    function populateJobsSelector() {
+      const sel = document.getElementById("jobsProfileSelect");
+      const prev = sel.value;
+      sel.innerHTML = "";
+      state.criteria.forEach((c) => {
+        const opt = document.createElement("option");
+        opt.value = c.profile_id;
+        opt.textContent = `${c.profile_id} — ${c.profile_name}`;
+        sel.appendChild(opt);
+      });
+      if (prev && state.criteria.some((c) => c.profile_id === prev)) sel.value = prev;
+    }
+
+    async function loadJobsFromGitHub() {
+      const pid = document.getElementById("jobsProfileSelect").value;
+      const box = document.getElementById("jobsListContainer");
+      if (!pid) {
+        box.innerHTML = `<div class="card muted" style="text-align:center;">No criteria loaded yet.</div>`;
+        return;
+      }
+      box.innerHTML = `<div class="card muted" style="text-align:center;padding:24px;">Loading output/${esc(pid)}_jobs.xlsx...</div>`;
+      try {
+        const { owner, repo, branch } = state.settings;
+        const encPath = encodeRepoPath(`output/${pid}_jobs.xlsx`);
+        const fileObj = await ghFetch(`/repos/${owner}/${repo}/contents/${encPath}?ref=${encodeURIComponent(branch)}`);
+        const wb = XLSX.read(fileObj.content.replace(/\s+/g, ""), { type: "base64" });
+        const ws = wb.Sheets["Job Listings"] || wb.Sheets[wb.SheetNames[0]];
+        const rows = sheetToLowerDicts(ws);
+        state.jobsCache = rows.map((r) => ({
+          date_added: r.date_added || "",
+          status: r.status || "Active",
+          match_score: Number(String(r["match_%"] || "0").replace("%", "")),
+          flag: r.flag || "ORANGE",
+          title: r.job_title || "",
+          organization: r.organization || "",
+          region: r.region || "",
+          city: r.city || "",
+          comp: r.comp_estimate || "",
+          tax: r.eff_tax_rate || "",
+          reason: r.domain_fit_reason || "",
+          url: r.apply_url || "",
+          closing_date: r.closing_date || "",
+        }));
+        renderJobsList();
+      } catch (err) {
+        state.jobsCache = [];
+        renderJobsList();
+        box.innerHTML = `<div class="card muted" style="text-align:center;padding:22px;">No tracker Excel found yet for <code>${esc(pid)}</code> (${esc(err.message)}). Trigger a run to generate it!</div>`;
+      }
+    }
+
+    function renderJobsList() {
+      const all = state.jobsCache;
+      document.getElementById("kTotal").textContent = all.length;
+      document.getElementById("kActive").textContent = all.filter((j) => j.status === "Active").length;
+      document.getElementById("kAbout").textContent = all.filter((j) => j.status === "About to Expire").length;
+      document.getElementById("kExpired").textContent = all.filter((j) => j.status === "Expired").length;
+
+      const q = document.getElementById("jobSearch").value.trim().toLowerCase();
+      const filtered = all.filter((j) => {
+        if (state.statusFilter !== "ALL" && j.status !== state.statusFilter) return false;
+        if (q && !`${j.title} ${j.organization} ${j.city} ${j.region} ${j.reason}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const box = document.getElementById("jobsListContainer");
+      if (!filtered.length) {
+        box.innerHTML = `<div class="card muted" style="text-align:center;padding:24px;">No matching jobs in this filter.</div>`;
+        return;
+      }
+
+      box.innerHTML = filtered
+        .map((j) => {
+          const isGreen = j.flag === "GREEN";
+          const stCls = j.status === "Expired" ? "b-expired" : j.status === "About to Expire" ? "b-about" : "b-active";
+          const linkBtn = /^https?:\/\//i.test(j.url)
+            ? `<a class="btn btn-primary btn-block btn-sm" href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">View &amp; Apply &rarr;</a>`
+            : `<span class="muted">Ref: ${esc(j.url || "N/A")}</span>`;
+          return `
+            <div class="job-card ${isGreen ? "" : "orange"}">
+              <div class="row-between" style="align-items:flex-start;">
+                <div style="flex:1;">
+                  <div class="job-title">${esc(j.title)}</div>
+                  <div class="job-org">${esc(j.organization)}</div>
+                </div>
+                <span class="badge ${isGreen ? "b-green" : "b-orange"}">${j.match_score}%</span>
+              </div>
+              <div class="muted">&#128205; ${esc(j.city)}, ${esc(j.region)} &bull; Added ${esc(j.date_added)}</div>
+              <div class="pill-wrap">
+                <span class="badge ${stCls}">${esc(j.status)}${j.closing_date ? " (" + esc(j.closing_date) + ")" : ""}</span>
+                <span class="badge b-active">&#128176; ${esc(j.comp)}</span>
+                <span class="badge b-blue">Tax: ${esc(j.tax)}</span>
+              </div>
+              <div class="job-reason">${esc(j.reason)}</div>
+              ${linkBtn}
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    document.getElementById("jobsProfileSelect").addEventListener("change", loadJobsFromGitHub);
+    document.getElementById("jobSearch").addEventListener("input", renderJobsList);
+    document.querySelectorAll("#statusChips .chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.querySelectorAll("#statusChips .chip").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        state.statusFilter = chip.dataset.status;
+        renderJobsList();
+      });
+    });
+
+    // ------------------------------------------------------------------
+    // Run & GitHub Actions Status + Connection Settings
+    // ------------------------------------------------------------------
+    async function loadRecentRuns() {
+      const box = document.getElementById("runsContainer");
+      try {
+        const { owner, repo } = state.settings;
+        const data = await ghFetch(`/repos/${owner}/${repo}/actions/runs?per_page=6`);
+        const runs = data.workflow_runs || [];
+        if (!runs.length) {
+          box.innerHTML = `<div class="muted">No workflow runs yet.</div>`;
+          return;
+        }
+        box.innerHTML = runs
+          .map((r) => {
+            const dt = new Date(r.created_at).toLocaleString("en-IN", {
+              timeZone: "Asia/Kolkata",
+              day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
+            });
+            const label = r.status === "completed" ? (r.conclusion || "done") : r.status;
+            const cls =
+              label === "success" ? "b-active" :
+              label === "failure" ? "b-expired" : "b-about";
+            return `
+              <div class="run-item">
+                <div>
+                  <strong>#${r.run_number || r.id}</strong> &bull; ${esc(dt)} IST
+                  <div class="muted">${esc(r.event)}</div>
+                </div>
+                <a href="${esc(r.html_url)}" target="_blank" rel="noopener noreferrer" class="badge ${cls}" style="text-decoration:none;">${esc(label.toUpperCase())}</a>
+              </div>
+            `;
+          })
+          .join("");
+      } catch (err) {
+        box.innerHTML = `<div style="color:#991b1b;">Could not fetch runs: ${esc(err.message)}</div>`;
+      }
+    }
+
+    document.getElementById("triggerRunBtn").addEventListener("click", async () => {
+      if (!state.settings.token) {
+        toast("Paste your GitHub PAT below first.", "error");
+        return;
+      }
+      const btn = document.getElementById("triggerRunBtn");
+      btn.disabled = true;
+      btn.textContent = "Triggering GitHub Actions...";
+      try {
+        const { owner, repo, branch } = state.settings;
+        await ghFetch(`/repos/${owner}/${repo}/actions/workflows/daily_digest.yml/dispatches`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ref: branch }),
+        });
+        toast("Workflow triggered! Emails will arrive in ~2 minutes.", "success");
+        setTimeout(loadRecentRuns, 4000);
+      } catch (err) {
+        toast(`Trigger failed: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = "&#9654; Run Daily Digest Now";
+      }
+    });
+
+    document.getElementById("refreshRunsBtn").addEventListener("click", loadRecentRuns);
+
+    function populateSettingsForm() {
+      document.getElementById("s_owner").value = state.settings.owner;
+      document.getElementById("s_repo").value = state.settings.repo;
+      document.getElementById("s_branch").value = state.settings.branch;
+      document.getElementById("s_token").value = state.settings.token;
+    }
+
+    document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
+      state.settings = {
+        owner: document.getElementById("s_owner").value.trim() || DEFAULTS.owner,
+        repo: document.getElementById("s_repo").value.trim() || DEFAULTS.repo,
+        branch: document.getElementById("s_branch").value.trim() || DEFAULTS.branch,
+        token: document.getElementById("s_token").value.trim(),
+      };
+      persistSettings();
+      try {
+        const repoInfo = await ghFetch(`/repos/${state.settings.owner}/${state.settings.repo}`);
+        toast(`Connected to ${repoInfo.full_name}!`, "success");
+        await loadCriteriaFromGitHub();
+        await loadRecentRuns();
+      } catch (err) {
+        toast(`Connection test failed: ${err.message}`, "error");
+      }
+    });
+
+    document.getElementById("clearTokenBtn").addEventListener("click", () => {
+      state.settings.token = "";
+      persistSettings();
+      populateSettingsForm();
+      toast("Token cleared from this device.", "info");
+    });
+
+    // ------------------------------------------------------------------
+    // Navigation, PWA Install Prompt & Service Worker
+    // ------------------------------------------------------------------
+    function switchView(view) {
+      state.activeView = view;
+      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+      document.getElementById("view-criteria-list").classList.toggle("hidden", view !== "criteria");
+      document.getElementById("view-criteria-editor").classList.add("hidden");
+      document.getElementById("view-jobs").classList.toggle("hidden", view !== "jobs");
+      document.getElementById("view-run").classList.toggle("hidden", view !== "run");
+
+      if (view === "jobs") loadJobsFromGitHub();
+      if (view === "run") loadRecentRuns();
+    }
+
+    document.querySelectorAll(".nav-btn").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+
+    document.getElementById("refreshAllBtn").addEventListener("click", async () => {
+      toast("Syncing from GitHub...", "info");
+      await loadCriteriaFromGitHub();
+      if (state.activeView === "jobs") await loadJobsFromGitHub();
+      if (state.activeView === "run") await loadRecentRuns();
+      toast("Synced!", "success");
+    });
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      state.deferredPrompt = e;
+      document.getElementById("installBanner").classList.remove("hidden");
+    });
+
+    document.getElementById("installBtn").addEventListener("click", async () => {
+      if (!state.deferredPrompt) return;
+      state.deferredPrompt.prompt();
+      await state.deferredPrompt.userChoice;
+      state.deferredPrompt = null;
+      document.getElementById("installBanner").classList.add("hidden");
+    });
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+
+    // Boot
+    (async () => {
+      updateHeaderMeta();
+      populateSettingsForm();
+      await loadCriteriaFromGitHub();
+    })();
+  </script>
+</body>
+</html>

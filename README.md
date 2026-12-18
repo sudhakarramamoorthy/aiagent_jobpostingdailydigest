@@ -19,6 +19,17 @@ A zero-cost, automated Python 3.11+ AI agent driven by **separate per-criteria E
 
 ---
 
+## Installable Mobile App (PWA — `docs/`)
+
+Manage all `config/Job_Digest_Criteria#N.xlsx` files, add new criteria (`#3`, `#4`…), view live `Active` / `About to Expire` / `Expired` jobs, and trigger GitHub Actions runs directly from your **Android or iPhone** with zero PC needed:
+
+1. In GitHub, open **Settings → Pages → Source: Deploy from a branch → Branch: `main`, Folder: `/docs` → Save**.
+2. Open **`https://<your-username>.github.io/<your-repo>/`** on your phone.
+3. Tap **Add to Home Screen** (Android Chrome or iPhone Safari) to install it as a standalone full-screen mobile app.
+4. In the app's **Run & Setup** tab, paste a Fine-Grained GitHub PAT (scoped strictly to this repo with **Contents: Read and write** + **Actions: Read and write**) — stored only locally on your phone (`localStorage`).
+
+---
+
 ## Local Web Configuration Studio (`web_app.py` + `ui/index.html`)
 
 Manage all criteria files (`config/Job_Digest_Criteria#1.xlsx`, `#2.xlsx`, `#3.xlsx`, …), browse your live SQLite job tracker (`Active` / `About to Expire` / `Expired`), download Excel files, run any digest on demand, and push updated configs to GitHub for the 7:45 AM IST cron in one click:
@@ -53,6 +64,12 @@ Every Excel workbook inside **`config/`** has two data tabs (**`Profile`** and *
 ├── config/
 │   ├── Job_Digest_Criteria#1.xlsx         # Active: Executive IT Leadership (Retail/ERP, >80%, 13 hubs)
 │   └── Job_Digest_Criteria#2.xlsx         # Template (Active=NO): Fill in Criteria #2 & different recipient
+├── docs/
+│   ├── index.html                         # Standalone Mobile PWA (GitHub Pages: manage configs, view jobs, run now)
+│   ├── manifest.json                      # PWA install manifest
+│   ├── sw.js                              # PWA service worker
+│   ├── icon-192.png                       # App icon (192x192)
+│   └── icon-512.png                       # App icon (512x512)
 ├── output/
 │   └── Job_Digest_Criteria#1_jobs.xlsx    # Auto-maintained live Excel tracker (Date_Added, Status, URLs)
 ├── ui/

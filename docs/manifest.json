@@ -1,0 +1,25 @@
+{
+  "name": "Job Digest Studio",
+  "short_name": "Job Digest",
+  "description": "Manage multi-criteria Job Digest Excel configs, track live job expiry, and trigger runs on GitHub Actions.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
