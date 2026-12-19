@@ -1775,7 +1775,10 @@ def scout_and_flag_jobs(
             logger.info("[%s] No new unseen live postings found across active hubs today.", profile.profile_id)
             return []
 
-    client = genai.Client(api_key=resolved_key)
+    client = genai.Client(
+        api_key=resolved_key,
+        http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=2)),
+    )
     prompt = build_scouting_prompt(profile, live_postings=live_postings)
 
     if use_native_grounding:
@@ -1791,46 +1794,65 @@ def scout_and_flag_jobs(
         )
         mode_label = f"zero-cost live web search ({len(live_postings or [])} postings)"
 
+    # Automatic fallback chain protects against temporary 503 high-demand spikes on a single model
+    fallback_models = [model_name]
+    for fb in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"):
+        if fb not in fallback_models:
+            fallback_models.append(fb)
+
     last_error: Exception | None = None
-    for attempt in range(1, max_retries + 1):
-        try:
-            logger.info(
-                "[%s] Querying %s using %s (attempt %d/%d)...",
-                profile.profile_id,
-                model_name,
-                mode_label,
-                attempt,
-                max_retries,
-            )
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=config,
-            )
-            raw_text = response.text or ""
-            raw_jobs = _extract_json_array(raw_text)
-            validated: list[dict[str, Any]] = []
-            for item in raw_jobs:
-                normalized = _validate_and_normalize_job(item, profile=profile)
-                if normalized:
-                    validated.append(normalized)
+    attempts_per_model = max(1, min(max_retries, 2))
+    for current_model in fallback_models:
+        for attempt in range(1, attempts_per_model + 1):
+            try:
+                logger.info(
+                    "[%s] Querying %s using %s (attempt %d/%d)...",
+                    profile.profile_id,
+                    current_model,
+                    mode_label,
+                    attempt,
+                    attempts_per_model,
+                )
+                response = client.models.generate_content(
+                    model=current_model,
+                    contents=prompt,
+                    config=config,
+                )
+                raw_text = response.text or ""
+                raw_jobs = _extract_json_array(raw_text)
+                validated: list[dict[str, Any]] = []
+                for item in raw_jobs:
+                    normalized = _validate_and_normalize_job(item, profile=profile)
+                    if normalized:
+                        validated.append(normalized)
 
-            logger.info(
-                "[%s] Gemini returned %d evaluated postings; %d passed schema validation.",
-                profile.profile_id,
-                len(raw_jobs),
-                len(validated),
-            )
-            return validated
-        except Exception as exc:
-            last_error = exc
-            logger.warning("[%s] Attempt %d/%d failed: %s", profile.profile_id, attempt, max_retries, exc)
-            if attempt < max_retries:
-                sleep_seconds = 2**attempt
-                logger.info("Retrying in %ds...", sleep_seconds)
-                time.sleep(sleep_seconds)
+                logger.info(
+                    "[%s] %s returned %d evaluated postings; %d passed schema validation.",
+                    profile.profile_id,
+                    current_model,
+                    len(raw_jobs),
+                    len(validated),
+                )
+                return validated
+            except Exception as exc:
+                last_error = exc
+                logger.warning(
+                    "[%s] %s attempt %d/%d failed: %s",
+                    profile.profile_id,
+                    current_model,
+                    attempt,
+                    attempts_per_model,
+                    exc,
+                )
+                if attempt < attempts_per_model:
+                    sleep_seconds = 3 * attempt
+                    logger.info("Retrying %s in %ds...", current_model, sleep_seconds)
+                    time.sleep(sleep_seconds)
+        logger.warning("[%s] Falling back from %s to next available Gemini model...", profile.profile_id, current_model)
 
-    raise RuntimeError(f"[{profile.profile_id}] Gemini scouting failed after {max_retries} attempts: {last_error}") from last_error
+    raise RuntimeError(
+        f"[{profile.profile_id}] Gemini scouting failed across models {fallback_models}: {last_error}"
+    ) from last_error
 
 
 # ---------------------------------------------------------------------------
