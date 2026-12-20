@@ -1,0 +1,1119 @@
+/**
+ * Job Digest Multi-Tenant Portal — Frontend Application
+ *
+ * Modes:
+ *  1. Live Supabase Mode: Activated automatically when PORTAL_CONFIG.SUPABASE_URL
+ *     and PORTAL_CONFIG.SUPABASE_ANON_KEY are configured in portal/config.js.
+ *     Uses Supabase Auth (Google OAuth + Email/Password + Magic Link + TOTP 2FA)
+ *     and PostgreSQL Row-Level Security (jd_user_profiles, jd_job_criteria, jd_tracked_jobs).
+ *  2. Interactive Multi-User Sandbox Mode: Active when SUPABASE_URL is blank (or ?demo=1),
+ *     storing isolated per-user data in localStorage so you can test User A (2 criteria) vs
+ *     User B (new signup -> Self-Help Guide -> 5 criteria) safely before going live.
+ */
+
+(() => {
+  "use strict";
+
+  const CFG = window.PORTAL_CONFIG || {};
+  const FORCE_DEMO = new URLSearchParams(window.location.search).get("demo") === "1";
+  const IS_LIVE_SUPABASE =
+    !FORCE_DEMO &&
+    Boolean((CFG.SUPABASE_URL || "").trim()) &&
+    Boolean((CFG.SUPABASE_ANON_KEY || "").trim()) &&
+    Boolean(window.supabase && window.supabase.createClient);
+
+  const sb = IS_LIVE_SUPABASE
+    ? window.supabase.createClient(CFG.SUPABASE_URL.trim(), CFG.SUPABASE_ANON_KEY.trim())
+    : null;
+
+  // ---------------------------------------------------------------------------
+  // Starter Templates for the Self-Help Onboarding Page
+  // ---------------------------------------------------------------------------
+  const STARTER_TEMPLATES = [
+    {
+      title: "Executive IT Leadership",
+      desc: "Director / Head of IT / CIO roles across Retail, Omnichannel, POS/OMS & Enterprise ERP.",
+      data: {
+        name: "Executive IT Leadership",
+        min_match_score: 80,
+        high_relevance_threshold: 85,
+        target_roles: "Director, Senior Director, Head of IT, Group CIO, Chief Information Officer (CIO)",
+        excluded_roles: "Manager, Associate Director, Assistant Director, Team Lead, Project Manager, Program Manager",
+        core_domain_profile:
+          "Enterprise Applications & Retail Technology leadership: Store POS, EFT payments, Omnichannel OMS, Unified Commerce / BOPIS, ERP (SAP S/4HANA, Dynamics 365, Oracle), CRM, Supply Chain, Vendor/SLA Governance.",
+        negative_filters:
+          "Purely hands-on network, server, endpoint/EUC (Intune/SCCM/VDI), or L1/L2 Service Desk operations; mandatory non-English fluency.",
+        search_keywords: "Director of IT Retail OR Enterprise Applications OR ERP; Head of IT OR Chief Information Officer",
+        comp_format: "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)",
+        locations: [
+          { region: "UAE", city: "Dubai", active: true },
+          { region: "Saudi Arabia", city: "Riyadh", active: true },
+          { region: "India", city: "Bengaluru", active: true },
+          { region: "India", city: "Chennai", active: true },
+          { region: "Remote", city: "Global / India-Eligible Remote", active: true },
+        ],
+      },
+    },
+    {
+      title: "Finance & Internal Audit Leadership",
+      desc: "Head of Internal Audit, Financial Controller, SOX/ICFR & Interim CFO roles.",
+      data: {
+        name: "Finance Leadership Job Digest",
+        min_match_score: 80,
+        high_relevance_threshold: 85,
+        target_roles: "Head of Internal Audit, Internal Audit Director, Financial Reporting Controller, SOX & ICFR Lead, Finance Transformation Lead, Interim CFO",
+        excluded_roles: "Intern, Trainee, Fresher, Junior Accountant, Accounts Executive, Bookkeeper",
+        core_domain_profile:
+          "Enterprise Finance, Internal Audit, Statutory Reporting (US GAAP / IFRS / Ind AS), Record-to-Report (R2R), GCC / Shared Services Finance Leadership, Risk Advisory.",
+        negative_filters: "Tax Associate, Payroll Executive, Data Entry, Insurance/Wealth Sales, Night-Shift Transaction Processing.",
+        search_keywords: "Head of Finance OR Chief Finance Officer OR Head of Internal Audit; Director of Finance OR Financial Controller",
+        comp_format: "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)",
+        locations: [
+          { region: "India", city: "Bengaluru", active: true },
+          { region: "India", city: "Chennai", active: true },
+          { region: "India", city: "Kochi", active: true },
+          { region: "UAE", city: "Dubai", active: true },
+          { region: "Remote", city: "Global / India-Eligible Remote", active: true },
+        ],
+      },
+    },
+    {
+      title: "Senior Product Management",
+      desc: "Principal PM, Group PM, Director of Product in SaaS, FinTech, or AI Platforms.",
+      data: {
+        name: "Product Leadership Digest",
+        min_match_score: 80,
+        high_relevance_threshold: 85,
+        target_roles: "Principal Product Manager, Group Product Manager, Director of Product, VP Product",
+        excluded_roles: "Intern, Associate Product Manager, Junior PM, Project Coordinator",
+        core_domain_profile: "B2B SaaS, FinTech / Payments, Cloud & AI Platforms, Marketplace Growth & Monetization.",
+        negative_filters: "Hardware-only manufacturing PM, agency project management without product P&L.",
+        search_keywords: "Director of Product SaaS OR FinTech; Principal Product Manager AI OR Payments",
+        comp_format: "Annual Gross in INR Lakhs or USD",
+        locations: [
+          { region: "India", city: "Bengaluru", active: true },
+          { region: "India", city: "Hyderabad", active: true },
+          { region: "Remote", city: "India Remote", active: true },
+        ],
+      },
+    },
+    {
+      title: "Cloud & Engineering Leadership",
+      desc: "VP Engineering, Engineering Director, Principal Cloud Architect roles.",
+      data: {
+        name: "Engineering Leadership Digest",
+        min_match_score: 80,
+        high_relevance_threshold: 85,
+        target_roles: "VP Engineering, Director of Engineering, Head of Platform, Principal Cloud Architect",
+        excluded_roles: "Intern, Junior Engineer, QA Tester, Support Engineer",
+        core_domain_profile: "Distributed Systems, AWS / Azure / GCP Architecture, Microservices, Platform Engineering, AI/ML Infrastructure.",
+        negative_filters: "Purely manual QA, legacy on-prem helpdesk support.",
+        search_keywords: "Director of Engineering Cloud OR Platform; VP Engineering SaaS",
+        comp_format: "Annual Gross in INR Lakhs or USD",
+        locations: [
+          { region: "India", city: "Bengaluru", active: true },
+          { region: "India", city: "Chennai", active: true },
+          { region: "Remote", city: "Global Remote", active: true },
+        ],
+      },
+    },
+  ];
+
+  // ---------------------------------------------------------------------------
+  // Interactive Sandbox Demo Store (localStorage — strictly isolated per user)
+  // ---------------------------------------------------------------------------
+  const DEMO_STORAGE_KEY = "jd_portal_demo_v1";
+
+  function seedDemoStore() {
+    const uidA = "demo-user-a";
+    const c1Id = "demo-crit-a1";
+    const c2Id = "demo-crit-a2";
+    return {
+      currentUserId: null,
+      users: {
+        [uidA]: {
+          id: uidA,
+          email: "usera@gmail.com",
+          password: "password123",
+          full_name: "User A (Executive)",
+          onboarding_completed: true,
+          max_criteria_limit: 5,
+          mfa_enabled: false,
+        },
+      },
+      criteria: [
+        {
+          id: c1Id,
+          user_id: uidA,
+          ...STARTER_TEMPLATES[0].data,
+          active: true,
+          recipient_emails: "usera@gmail.com",
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: c2Id,
+          user_id: uidA,
+          ...STARTER_TEMPLATES[1].data,
+          active: true,
+          recipient_emails: "usera@gmail.com, partner@gmail.com",
+          created_at: new Date().toISOString(),
+        },
+      ],
+      jobs: [
+        {
+          id: "demo-job-1",
+          user_id: uidA,
+          criteria_id: c1Id,
+          title: "Director of Ecommerce Technology & Engineering",
+          organization: "eXtra (United Electronics Co.)",
+          region: "Saudi Arabia",
+          city: "Khobar / Dammam",
+          match_score: 92,
+          relevance_tier: "High Relevance",
+          status: "Active",
+          closing_date: "",
+          salary_estimate: "₹13.5 L – ₹18.0 L/mo",
+          tax_rate: "0%",
+          reason: "Direct enterprise retail omnichannel, POS, and ecommerce platform leadership.",
+          apply_url: "https://sa.linkedin.com/jobs/",
+          first_seen_at: new Date().toISOString(),
+        },
+        {
+          id: "demo-job-2",
+          user_id: uidA,
+          criteria_id: c1Id,
+          title: "Senior Director, IT Applications & Infrastructure Services",
+          organization: "Celestica",
+          region: "India",
+          city: "Chennai",
+          match_score: 82,
+          relevance_tier: "Medium Relevance",
+          status: "About to Expire",
+          closing_date: "2026-12-22",
+          salary_estimate: "₹9.5 L – ₹12.5 L/mo",
+          tax_rate: "~30%",
+          reason: "Strong enterprise ERP & applications leadership in Chennai hub.",
+          apply_url: "https://in.linkedin.com/jobs/",
+          first_seen_at: new Date().toISOString(),
+        },
+      ],
+    };
+  }
+
+  function readDemo() {
+    try {
+      const raw = localStorage.getItem(DEMO_STORAGE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // reset below
+    }
+    const seeded = seedDemoStore();
+    localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(seeded));
+    return seeded;
+  }
+
+  function writeDemo(store) {
+    localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(store));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Application State & Helpers
+  // ---------------------------------------------------------------------------
+  const state = {
+    user: null,          // { id, email }
+    profile: null,       // jd_user_profiles row
+    criteria: [],        // ONLY current user's criteria
+    selectedCriteriaId: null,
+    isNewCriteria: false,
+    trackedJobs: [],
+    pendingMfaFactorId: null,
+    enrollingMfaFactorId: null,
+  };
+
+  function toast(msg, type = "info") {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.className = "show" + (type === "error" ? " error" : type === "success" ? " success" : "");
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => { el.className = ""; }, 4500);
+  }
+
+  function esc(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function genId() {
+    return (crypto && crypto.randomUUID) ? crypto.randomUUID() : `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Data Layer (Supabase RLS OR Sandbox Demo — Identical Interface)
+  // ---------------------------------------------------------------------------
+  async function fetchUserProfile(user) {
+    if (IS_LIVE_SUPABASE) {
+      let { data, error } = await sb
+        .from("jd_user_profiles")
+        .select("*")
+        .eq("id", user.id)
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        const insertPayload = {
+          id: user.id,
+          email: user.email || "",
+          full_name: (user.user_metadata && (user.user_metadata.full_name || user.user_metadata.name)) || "",
+          onboarding_completed: false,
+        };
+        const res = await sb.from("jd_user_profiles").insert(insertPayload).select("*").single();
+        if (res.error) throw res.error;
+        data = res.data;
+      }
+      return data;
+    }
+
+    const store = readDemo();
+    return store.users[user.id];
+  }
+
+  async function markOnboardingDone() {
+    if (!state.user) return;
+    if (IS_LIVE_SUPABASE) {
+      await sb.from("jd_user_profiles").update({ onboarding_completed: true }).eq("id", state.user.id);
+    } else {
+      const store = readDemo();
+      if (store.users[state.user.id]) {
+        store.users[state.user.id].onboarding_completed = true;
+        writeDemo(store);
+      }
+    }
+    if (state.profile) state.profile.onboarding_completed = true;
+  }
+
+  async function fetchUserCriteria() {
+    if (IS_LIVE_SUPABASE) {
+      const { data, error } = await sb
+        .from("jd_job_criteria")
+        .select("*")
+        .eq("user_id", state.user.id)
+        .order("created_at", { ascending: true });
+      if (error) throw error;
+      return data || [];
+    }
+
+    const store = readDemo();
+    return store.criteria.filter((c) => c.user_id === state.user.id);
+  }
+
+  async function upsertUserCriteria(payload, existingId) {
+    const maxLimit = (state.profile && state.profile.max_criteria_limit) || 5;
+    if (IS_LIVE_SUPABASE) {
+      if (existingId) {
+        const { data, error } = await sb
+          .from("jd_job_criteria")
+          .update(payload)
+          .eq("id", existingId)
+          .eq("user_id", state.user.id)
+          .select("*")
+          .single();
+        if (error) throw error;
+        return data;
+      }
+      const { data, error } = await sb
+        .from("jd_job_criteria")
+        .insert({ ...payload, user_id: state.user.id })
+        .select("*")
+        .single();
+      if (error) throw error;
+      return data;
+    }
+
+    const store = readDemo();
+    if (existingId) {
+      const idx = store.criteria.findIndex((c) => c.id === existingId && c.user_id === state.user.id);
+      if (idx === -1) throw new Error("Criteria not found.");
+      store.criteria[idx] = { ...store.criteria[idx], ...payload };
+      writeDemo(store);
+      return store.criteria[idx];
+    }
+    const ownCount = store.criteria.filter((c) => c.user_id === state.user.id).length;
+    if (ownCount >= maxLimit) {
+      throw new Error(`Criteria limit reached (${ownCount} of ${maxLimit}). Delete one to add another.`);
+    }
+    const created = { id: genId(), user_id: state.user.id, ...payload, created_at: new Date().toISOString() };
+    store.criteria.push(created);
+    writeDemo(store);
+    return created;
+  }
+
+  async function removeUserCriteria(criteriaId) {
+    if (IS_LIVE_SUPABASE) {
+      const { error } = await sb
+        .from("jd_job_criteria")
+        .delete()
+        .eq("id", criteriaId)
+        .eq("user_id", state.user.id);
+      if (error) throw error;
+      return;
+    }
+    const store = readDemo();
+    store.criteria = store.criteria.filter((c) => !(c.id === criteriaId && c.user_id === state.user.id));
+    store.jobs = store.jobs.filter((j) => !(j.criteria_id === criteriaId && j.user_id === state.user.id));
+    writeDemo(store);
+  }
+
+  async function fetchTrackedJobs(criteriaId) {
+    if (!criteriaId) return [];
+    if (IS_LIVE_SUPABASE) {
+      const { data, error } = await sb
+        .from("jd_tracked_jobs")
+        .select("*")
+        .eq("user_id", state.user.id)
+        .eq("criteria_id", criteriaId)
+        .order("match_score", { ascending: false })
+        .order("first_seen_at", { ascending: false });
+      if (error) throw error;
+      return data || [];
+    }
+    const store = readDemo();
+    return store.jobs.filter((j) => j.user_id === state.user.id && j.criteria_id === criteriaId);
+  }
+
+  // ---------------------------------------------------------------------------
+  // View / Page Navigation
+  // ---------------------------------------------------------------------------
+  function showTopLevel(viewName) {
+    document.getElementById("view-landing").classList.toggle("hidden", viewName !== "landing");
+    document.getElementById("view-mfa-challenge").classList.toggle("hidden", viewName !== "mfa");
+    document.getElementById("appHeader").classList.toggle("hidden", viewName !== "app");
+    document.getElementById("appMain").classList.toggle("hidden", viewName !== "app");
+  }
+
+  function showAppPage(pageName) {
+    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.page === pageName));
+    ["criteria", "jobs", "help", "security"].forEach((p) => {
+      document.getElementById(`page-${p}`).classList.toggle("hidden", p !== pageName);
+    });
+    if (pageName === "jobs") loadJobsForSelectedTracker();
+    if (pageName === "security") refreshSecurityPage();
+  }
+
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => showAppPage(btn.dataset.page));
+  });
+
+  // ---------------------------------------------------------------------------
+  // Authentication & 2FA Flows
+  // ---------------------------------------------------------------------------
+  document.getElementById("tabSignIn").addEventListener("click", () => {
+    document.getElementById("tabSignIn").classList.add("active");
+    document.getElementById("tabSignUp").classList.remove("active");
+    document.getElementById("signInForm").classList.remove("hidden");
+    document.getElementById("signUpForm").classList.add("hidden");
+  });
+
+  document.getElementById("tabSignUp").addEventListener("click", () => {
+    document.getElementById("tabSignUp").classList.add("active");
+    document.getElementById("tabSignIn").classList.remove("active");
+    document.getElementById("signUpForm").classList.remove("hidden");
+    document.getElementById("signInForm").classList.add("hidden");
+  });
+
+  // Google OAuth (inherits Google 2FA automatically)
+  document.getElementById("googleAuthBtn").addEventListener("click", async () => {
+    if (IS_LIVE_SUPABASE) {
+      const { error } = await sb.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: window.location.origin + window.location.pathname },
+      });
+      if (error) toast(error.message, "error");
+      return;
+    }
+    // Demo simulation for Google login
+    const store = readDemo();
+    store.currentUserId = "demo-user-a";
+    writeDemo(store);
+    toast("Sandbox: Signed in via Google as User A (usera@gmail.com).", "success");
+    await enterAuthenticatedSession(store.users["demo-user-a"]);
+  });
+
+  // Email Sign-In
+  document.getElementById("signInForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = document.getElementById("siEmail").value.trim().toLowerCase();
+    const password = document.getElementById("siPassword").value;
+
+    if (IS_LIVE_SUPABASE) {
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) {
+        toast(error.message, "error");
+        return;
+      }
+      await handlePostLoginSession(data.user);
+      return;
+    }
+
+    const store = readDemo();
+    const user = Object.values(store.users).find((u) => u.email.toLowerCase() === email);
+    if (!user || user.password !== password) {
+      toast("Invalid email or password (in Sandbox Mode, register a new user or click 'Login as User A').", "error");
+      return;
+    }
+    store.currentUserId = user.id;
+    writeDemo(store);
+    await enterAuthenticatedSession(user);
+  });
+
+  // One-Time Email Login Link (Magic Link / OTP — works with ANY email service)
+  document.getElementById("magicLinkBtn").addEventListener("click", async () => {
+    const email = document.getElementById("siEmail").value.trim().toLowerCase();
+    if (!email || !email.includes("@")) {
+      toast("Enter your email address above first.", "error");
+      return;
+    }
+    if (IS_LIVE_SUPABASE) {
+      const { error } = await sb.auth.signInWithOtp({
+        email,
+        options: { emailRedirectTo: window.location.origin + window.location.pathname },
+      });
+      if (error) toast(error.message, "error");
+      else toast(`One-time sign-in link sent to ${email}! Check your inbox.`, "success");
+      return;
+    }
+    toast(`Sandbox: One-time link simulated. Use 'Create Account' or 'Quick Sandbox Test Accounts' below.`, "info");
+  });
+
+  // New User Registration (Any Email -> Launches Self-Help Onboarding Guide)
+  document.getElementById("signUpForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fullName = document.getElementById("suName").value.trim();
+    const email = document.getElementById("suEmail").value.trim().toLowerCase();
+    const password = document.getElementById("suPassword").value;
+
+    if (IS_LIVE_SUPABASE) {
+      const { data, error } = await sb.auth.signUp({
+        email,
+        password,
+        options: {
+          data: { full_name: fullName },
+          emailRedirectTo: window.location.origin + window.location.pathname,
+        },
+      });
+      if (error) {
+        toast(error.message, "error");
+        return;
+      }
+      if (data.session && data.user) {
+        toast("Account created! Opening Self-Help Setup Guide...", "success");
+        await handlePostLoginSession(data.user);
+      } else {
+        toast(`Verification email sent to ${email}. Confirm your email to launch the Self-Help Guide!`, "success");
+      }
+      return;
+    }
+
+    const store = readDemo();
+    if (Object.values(store.users).some((u) => u.email.toLowerCase() === email)) {
+      toast("An account with this email already exists. Switch to Sign In.", "error");
+      return;
+    }
+    const newId = genId();
+    store.users[newId] = {
+      id: newId,
+      email,
+      password,
+      full_name: fullName,
+      onboarding_completed: false,
+      max_criteria_limit: 5,
+      mfa_enabled: false,
+    };
+    store.currentUserId = newId;
+    writeDemo(store);
+    toast(`Registered ${email}! Welcome to the Self-Help Setup Guide.`, "success");
+    await enterAuthenticatedSession(store.users[newId]);
+  });
+
+  async function handlePostLoginSession(user) {
+    if (IS_LIVE_SUPABASE) {
+      const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+      if (aal && aal.nextLevel === "aal2" && aal.currentLevel !== "aal2") {
+        const { data: factors } = await sb.auth.mfa.listFactors();
+        const totp = factors && factors.totp && factors.totp.find((f) => f.status === "verified");
+        if (totp) {
+          state.pendingMfaFactorId = totp.id;
+          state.user = user;
+          document.getElementById("mfaCodeInput").value = "";
+          showTopLevel("mfa");
+          return;
+        }
+      }
+    }
+    await enterAuthenticatedSession(user);
+  }
+
+  document.getElementById("mfaChallengeForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = document.getElementById("mfaCodeInput").value.trim();
+    if (!IS_LIVE_SUPABASE || !state.pendingMfaFactorId) return;
+    try {
+      const { data: ch, error: chErr } = await sb.auth.mfa.challenge({ factorId: state.pendingMfaFactorId });
+      if (chErr) throw chErr;
+      const { error: vErr } = await sb.auth.mfa.verify({
+        factorId: state.pendingMfaFactorId,
+        challengeId: ch.id,
+        code,
+      });
+      if (vErr) throw vErr;
+      state.pendingMfaFactorId = null;
+      toast("2FA verified!", "success");
+      await enterAuthenticatedSession(state.user);
+    } catch (err) {
+      toast(`2FA verification failed: ${err.message}`, "error");
+    }
+  });
+
+  async function signOut() {
+    if (IS_LIVE_SUPABASE) {
+      await sb.auth.signOut();
+    } else {
+      const store = readDemo();
+      store.currentUserId = null;
+      writeDemo(store);
+    }
+    state.user = null;
+    state.profile = null;
+    state.criteria = [];
+    state.selectedCriteriaId = null;
+    state.trackedJobs = [];
+    showTopLevel("landing");
+    toast("Signed out.", "info");
+  }
+
+  document.getElementById("signOutBtn").addEventListener("click", signOut);
+  document.getElementById("mfaCancelBtn").addEventListener("click", signOut);
+
+  async function enterAuthenticatedSession(user) {
+    state.user = user;
+    state.profile = await fetchUserProfile(user);
+    state.criteria = await fetchUserCriteria();
+
+    document.getElementById("headerUserEmail").textContent = user.email;
+    document.getElementById("helpMaxLimit").textContent = String(state.profile.max_criteria_limit || 5);
+    showTopLevel("app");
+    renderStarterTemplates();
+    renderCriteriaSidebar();
+
+    // First-time user (or 0 criteria) automatically opens "How to Use — Self-Help"
+    if (!state.profile.onboarding_completed || state.criteria.length === 0) {
+      showAppPage("help");
+    } else {
+      showAppPage("criteria");
+      selectCriteria(state.criteria[0].id);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Self-Help Onboarding Page & Quick-Start Templates
+  // ---------------------------------------------------------------------------
+  function renderStarterTemplates() {
+    const grid = document.getElementById("starterTemplatesGrid");
+    grid.innerHTML = "";
+    STARTER_TEMPLATES.forEach((tpl) => {
+      const div = document.createElement("div");
+      div.className = "template-card";
+      div.innerHTML = `
+        <div>
+          <h4>${esc(tpl.title)}</h4>
+          <p>${esc(tpl.desc)}</p>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary">Use This Template</button>
+      `;
+      div.querySelector("button").addEventListener("click", async () => {
+        await markOnboardingDone();
+        showAppPage("criteria");
+        openNewCriteriaForm(tpl.data);
+      });
+      grid.appendChild(div);
+    });
+  }
+
+  document.getElementById("finishOnboardingBtn").addEventListener("click", async () => {
+    await markOnboardingDone();
+    showAppPage("criteria");
+    if (state.criteria.length > 0 && !state.selectedCriteriaId) {
+      selectCriteria(state.criteria[0].id);
+    } else if (state.criteria.length === 0) {
+      openNewCriteriaForm();
+    }
+  });
+
+  document.getElementById("startBlankCriteriaBtn").addEventListener("click", async () => {
+    await markOnboardingDone();
+    showAppPage("criteria");
+    openNewCriteriaForm();
+  });
+
+  document.getElementById("openHelpQuickBtn").addEventListener("click", () => showAppPage("help"));
+
+  // ---------------------------------------------------------------------------
+  // Criteria Console CRUD (Per-User Isolated)
+  // ---------------------------------------------------------------------------
+  function renderCriteriaSidebar() {
+    const list = document.getElementById("criteriaList");
+    const trackerSel = document.getElementById("trackerCriteriaSelect");
+    const maxLimit = (state.profile && state.profile.max_criteria_limit) || 5;
+
+    document.getElementById("criteriaCountBadge").textContent = `${state.criteria.length} / ${maxLimit}`;
+    document.getElementById("criteriaQuotaText").textContent =
+      `Signed in as ${state.user.email} — showing only your ${state.criteria.length} job criteria (limit: ${maxLimit}).`;
+
+    list.innerHTML = "";
+    trackerSel.innerHTML = "";
+
+    if (!state.criteria.length) {
+      list.innerHTML = `<div class="muted" style="text-align:center;padding:18px 8px;">No job criteria yet. Click <strong>+ New Job Criteria</strong> or open the <strong>Self-Help Guide</strong>.</div>`;
+      return;
+    }
+
+    state.criteria.forEach((c) => {
+      const locs = Array.isArray(c.locations) ? c.locations : [];
+      const activeHubs = locs.filter((l) => l.active !== false).length;
+      const item = document.createElement("div");
+      item.className = "criteria-item" + (c.id === state.selectedCriteriaId && !state.isNewCriteria ? " selected" : "");
+      item.innerHTML = `
+        <div class="row-between" style="margin-bottom:4px;">
+          <strong style="font-size:13.5px;">${esc(c.name)}</strong>
+          <span class="badge ${c.active ? "b-active" : "b-paused"}">${c.active ? "ACTIVE" : "PAUSED"}</span>
+        </div>
+        <div class="muted">&gt;${c.min_match_score}% match &bull; ${activeHubs} hub${activeHubs !== 1 ? "s" : ""}</div>
+        <div class="muted" style="margin-top:2px;">&#9993; ${esc(c.recipient_emails || state.user.email)}</div>
+      `;
+      item.addEventListener("click", () => selectCriteria(c.id));
+      list.appendChild(item);
+
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = c.name;
+      trackerSel.appendChild(opt);
+    });
+  }
+
+  function addLocationRow(region = "", city = "", active = true) {
+    const tbody = document.getElementById("locationsBody");
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input type="text" class="lr-region" value="${esc(region)}" placeholder="e.g. India" /></td>
+      <td><input type="text" class="lr-city" value="${esc(city)}" placeholder="e.g. Chennai" /></td>
+      <td style="text-align:center;"><input type="checkbox" class="lr-active" ${active ? "checked" : ""} /></td>
+      <td style="text-align:center;"><button type="button" class="btn btn-danger btn-sm lr-del">&times;</button></td>
+    `;
+    tr.querySelector(".lr-del").addEventListener("click", () => tr.remove());
+    tbody.appendChild(tr);
+  }
+
+  function fillCriteriaForm(c, isNew) {
+    state.isNewCriteria = isNew;
+    document.getElementById("editorEmptyState").classList.add("hidden");
+    document.getElementById("criteriaForm").classList.remove("hidden");
+    document.getElementById("deleteCriteriaBtn").classList.toggle("hidden", isNew);
+
+    document.getElementById("editorTitle").textContent = isNew ? "Create New Job Criteria" : `Edit: ${c.name}`;
+    document.getElementById("c_name").value = c.name || "";
+    document.getElementById("c_active").checked = c.active !== false;
+    updateActiveSwitchLabel();
+    document.getElementById("c_recipients").value = c.recipient_emails || state.user.email || "";
+    document.getElementById("c_min_score").value = c.min_match_score ?? 80;
+    document.getElementById("c_high_thr").value = c.high_relevance_threshold ?? 85;
+    document.getElementById("c_target_roles").value = c.target_roles || "";
+    document.getElementById("c_excluded_roles").value = c.excluded_roles || "";
+    document.getElementById("c_core_domain").value = c.core_domain_profile || "";
+    document.getElementById("c_negative_filters").value = c.negative_filters || "";
+    document.getElementById("c_keywords").value = c.search_keywords || "";
+    document.getElementById("c_comp_format").value =
+      c.comp_format || "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)";
+
+    const tbody = document.getElementById("locationsBody");
+    tbody.innerHTML = "";
+    const locs = Array.isArray(c.locations) && c.locations.length
+      ? c.locations
+      : [{ region: "India", city: "Bengaluru", active: true }];
+    locs.forEach((l) => addLocationRow(l.region, l.city, l.active !== false));
+  }
+
+  function updateActiveSwitchLabel() {
+    const on = document.getElementById("c_active").checked;
+    document.getElementById("c_active_label").textContent = on
+      ? "Active — Daily automated email enabled"
+      : "Paused — Skipped until reactivated";
+  }
+  document.getElementById("c_active").addEventListener("change", updateActiveSwitchLabel);
+  document.getElementById("addLocationRowBtn").addEventListener("click", () => addLocationRow("", "", true));
+
+  function selectCriteria(id) {
+    const found = state.criteria.find((c) => c.id === id);
+    if (!found) return;
+    state.selectedCriteriaId = id;
+    fillCriteriaForm(found, false);
+    renderCriteriaSidebar();
+  }
+
+  function openNewCriteriaForm(prefill = {}) {
+    const maxLimit = (state.profile && state.profile.max_criteria_limit) || 5;
+    if (state.criteria.length >= maxLimit) {
+      toast(`You have reached your limit of ${maxLimit} job criteria.`, "error");
+      return;
+    }
+    state.selectedCriteriaId = null;
+    fillCriteriaForm(
+      {
+        name: prefill.name || `Job Search Criteria #${state.criteria.length + 1}`,
+        active: true,
+        recipient_emails: state.user.email,
+        min_match_score: prefill.min_match_score ?? 80,
+        high_relevance_threshold: prefill.high_relevance_threshold ?? 85,
+        target_roles: prefill.target_roles || "",
+        excluded_roles: prefill.excluded_roles || "Intern, Trainee, Junior, Entry Level",
+        core_domain_profile: prefill.core_domain_profile || "",
+        negative_filters: prefill.negative_filters || "",
+        search_keywords: prefill.search_keywords || "",
+        comp_format: prefill.comp_format || "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)",
+        locations: prefill.locations || [{ region: "India", city: "Bengaluru", active: true }],
+      },
+      true
+    );
+    renderCriteriaSidebar();
+  }
+
+  document.getElementById("newCriteriaBtn").addEventListener("click", () => openNewCriteriaForm());
+
+  document.getElementById("criteriaForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const locations = [];
+    document.querySelectorAll("#locationsBody tr").forEach((tr) => {
+      const region = tr.querySelector(".lr-region").value.trim();
+      const city = tr.querySelector(".lr-city").value.trim();
+      const active = tr.querySelector(".lr-active").checked;
+      if (region && city) locations.push({ region, city, active });
+    });
+    if (!locations.length) {
+      toast("Add at least one target location.", "error");
+      return;
+    }
+
+    const minScore = Number(document.getElementById("c_min_score").value);
+    const highThr = Number(document.getElementById("c_high_thr").value);
+    if (highThr < minScore) {
+      toast("High Relevance % must be greater than or equal to Minimum Match %.", "error");
+      return;
+    }
+
+    const payload = {
+      name: document.getElementById("c_name").value.trim(),
+      active: document.getElementById("c_active").checked,
+      recipient_emails: document.getElementById("c_recipients").value.trim() || state.user.email,
+      min_match_score: minScore,
+      high_relevance_threshold: highThr,
+      target_roles: document.getElementById("c_target_roles").value.trim(),
+      excluded_roles: document.getElementById("c_excluded_roles").value.trim(),
+      core_domain_profile: document.getElementById("c_core_domain").value.trim(),
+      negative_filters: document.getElementById("c_negative_filters").value.trim(),
+      search_keywords: document.getElementById("c_keywords").value.trim(),
+      comp_format: document.getElementById("c_comp_format").value.trim(),
+      locations,
+    };
+
+    const btn = document.getElementById("saveCriteriaBtn");
+    btn.disabled = true;
+    try {
+      const saved = await upsertUserCriteria(payload, state.isNewCriteria ? null : state.selectedCriteriaId);
+      await markOnboardingDone();
+      state.criteria = await fetchUserCriteria();
+      selectCriteria(saved.id);
+      toast(`Saved "${saved.name}" successfully!`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("deleteCriteriaBtn").addEventListener("click", async () => {
+    if (!state.selectedCriteriaId) return;
+    if (!confirm("Delete this job criteria and its tracked listings?")) return;
+    try {
+      await removeUserCriteria(state.selectedCriteriaId);
+      state.criteria = await fetchUserCriteria();
+      state.selectedCriteriaId = null;
+      renderCriteriaSidebar();
+      if (state.criteria.length > 0) {
+        selectCriteria(state.criteria[0].id);
+      } else {
+        document.getElementById("criteriaForm").classList.add("hidden");
+        document.getElementById("editorEmptyState").classList.remove("hidden");
+      }
+      toast("Criteria deleted.", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Live Job Tracker (Per-User Isolated + CSV Export)
+  // ---------------------------------------------------------------------------
+  async function loadJobsForSelectedTracker() {
+    const sel = document.getElementById("trackerCriteriaSelect");
+    const cid = sel.value || (state.criteria[0] && state.criteria[0].id);
+    if (!cid) {
+      state.trackedJobs = [];
+      renderTrackedJobs();
+      return;
+    }
+    sel.value = cid;
+    try {
+      state.trackedJobs = await fetchTrackedJobs(cid);
+      renderTrackedJobs();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderTrackedJobs() {
+    const all = state.trackedJobs || [];
+    document.getElementById("kpiTotal").textContent = all.length;
+    document.getElementById("kpiActive").textContent = all.filter((j) => j.status === "Active").length;
+    document.getElementById("kpiAbout").textContent = all.filter((j) => j.status === "About to Expire").length;
+    document.getElementById("kpiExpired").textContent = all.filter((j) => j.status === "Expired").length;
+
+    const st = document.getElementById("trackerStatusFilter").value;
+    const q = document.getElementById("trackerSearchInput").value.trim().toLowerCase();
+    const filtered = all.filter((j) => {
+      if (st !== "ALL" && j.status !== st) return false;
+      if (q && !`${j.title} ${j.organization} ${j.city} ${j.region} ${j.reason}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const tbody = document.getElementById("jobsTableBody");
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#64748b;padding:28px;">No tracked postings match this filter yet. Daily automated scouting populates this list.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
+      .map((j) => {
+        const dt = String(j.first_seen_at || "").slice(0, 10);
+        const stCls = j.status === "Expired" ? "b-expired" : j.status === "About to Expire" ? "b-about" : "b-active";
+        const isHigh = String(j.relevance_tier || "").toLowerCase().includes("high");
+        const relCls = isHigh ? "b-high" : "b-medium";
+        const applyBtn = /^https?:\/\//i.test(j.apply_url || "")
+          ? `<a class="btn btn-sm ${isHigh ? "btn-success" : "btn-primary"}" href="${esc(j.apply_url)}" target="_blank" rel="noopener noreferrer">Apply &rarr;</a>`
+          : `<span class="muted">N/A</span>`;
+        return `
+          <tr>
+            <td style="white-space:nowrap;">${esc(dt)}</td>
+            <td><span class="badge ${stCls}">${esc(j.status)}</span>${j.closing_date ? `<div class="muted">Closes: ${esc(j.closing_date)}</div>` : ""}</td>
+            <td style="white-space:nowrap;"><span class="badge ${relCls}">${j.match_score}% ${esc(j.relevance_tier)}</span></td>
+            <td><strong>${esc(j.title)}</strong><div class="muted">${esc(j.organization)}</div></td>
+            <td>${esc(j.city)}<div class="muted">${esc(j.region)}</div></td>
+            <td style="white-space:nowrap;">${esc(j.salary_estimate)}<div class="muted">Tax: ${esc(j.tax_rate)}</div></td>
+            <td style="max-width:290px;">${esc(j.reason)}</td>
+            <td>${applyBtn}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  document.getElementById("trackerCriteriaSelect").addEventListener("change", loadJobsForSelectedTracker);
+  document.getElementById("trackerStatusFilter").addEventListener("change", renderTrackedJobs);
+  document.getElementById("trackerSearchInput").addEventListener("input", renderTrackedJobs);
+
+  document.getElementById("exportCsvBtn").addEventListener("click", () => {
+    if (!state.trackedJobs.length) {
+      toast("No jobs to export yet.", "info");
+      return;
+    }
+    const headers = ["Date_Added", "Status", "Match_%", "Relevance", "Title", "Organization", "Region", "City", "Comp", "Tax", "Reason", "Apply_URL"];
+    const csvEscape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [
+      headers.join(","),
+      ...state.trackedJobs.map((j) =>
+        [
+          String(j.first_seen_at || "").slice(0, 10), j.status, j.match_score, j.relevance_tier,
+          j.title, j.organization, j.region, j.city, j.salary_estimate, j.tax_rate, j.reason, j.apply_url,
+        ].map(csvEscape).join(",")
+      ),
+    ];
+    const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "tracked_jobs.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Account & TOTP 2FA Security Page
+  // ---------------------------------------------------------------------------
+  async function refreshSecurityPage() {
+    document.getElementById("secEmail").textContent = state.user ? state.user.email : "—";
+    const maxLimit = (state.profile && state.profile.max_criteria_limit) || 5;
+    document.getElementById("secQuota").textContent = `${state.criteria.length} of ${maxLimit} criteria used`;
+
+    const badge = document.getElementById("mfaStatusBadge");
+    const notEnrolled = document.getElementById("mfaNotEnrolledBox");
+    const enrollFlow = document.getElementById("mfaEnrollFlow");
+    const enrolledBox = document.getElementById("mfaEnrolledBox");
+
+    enrollFlow.classList.add("hidden");
+
+    if (IS_LIVE_SUPABASE) {
+      const { data } = await sb.auth.mfa.listFactors();
+      const verified = data && data.totp && data.totp.find((f) => f.status === "verified");
+      if (verified) {
+        badge.textContent = "2FA ACTIVE";
+        badge.className = "badge b-active";
+        notEnrolled.classList.add("hidden");
+        enrolledBox.classList.remove("hidden");
+        enrolledBox.dataset.factorId = verified.id;
+      } else {
+        badge.textContent = "NOT ENROLLED";
+        badge.className = "badge b-paused";
+        notEnrolled.classList.remove("hidden");
+        enrolledBox.classList.add("hidden");
+      }
+      return;
+    }
+
+    const demoOn = Boolean(state.profile && state.profile.mfa_enabled);
+    badge.textContent = demoOn ? "2FA ACTIVE (DEMO)" : "NOT ENROLLED";
+    badge.className = demoOn ? "badge b-active" : "badge b-paused";
+    notEnrolled.classList.toggle("hidden", demoOn);
+    enrolledBox.classList.toggle("hidden", !demoOn);
+  }
+
+  document.getElementById("enrollMfaBtn").addEventListener("click", async () => {
+    if (IS_LIVE_SUPABASE) {
+      const { data, error } = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Job Digest Authenticator" });
+      if (error) {
+        toast(error.message, "error");
+        return;
+      }
+      state.enrollingMfaFactorId = data.id;
+      document.getElementById("mfaQrWrap").innerHTML = `<img src="${data.totp.qr_code}" alt="Scan QR Code" width="180" height="180" />`;
+      document.getElementById("mfaManualSecret").textContent = data.totp.secret;
+      document.getElementById("mfaNotEnrolledBox").classList.add("hidden");
+      document.getElementById("mfaEnrollFlow").classList.remove("hidden");
+      return;
+    }
+    const store = readDemo();
+    store.users[state.user.id].mfa_enabled = true;
+    writeDemo(store);
+    state.profile.mfa_enabled = true;
+    toast("Sandbox: TOTP 2FA enabled!", "success");
+    refreshSecurityPage();
+  });
+
+  document.getElementById("confirmMfaBtn").addEventListener("click", async () => {
+    const code = document.getElementById("mfaVerifyCode").value.trim();
+    if (!IS_LIVE_SUPABASE || !state.enrollingMfaFactorId) return;
+    try {
+      const { data: ch, error: chErr } = await sb.auth.mfa.challenge({ factorId: state.enrollingMfaFactorId });
+      if (chErr) throw chErr;
+      const { error: vErr } = await sb.auth.mfa.verify({
+        factorId: state.enrollingMfaFactorId,
+        challengeId: ch.id,
+        code,
+      });
+      if (vErr) throw vErr;
+      state.enrollingMfaFactorId = null;
+      toast("Google Authenticator 2FA activated!", "success");
+      refreshSecurityPage();
+    } catch (err) {
+      toast(`Invalid 6-digit code: ${err.message}`, "error");
+    }
+  });
+
+  document.getElementById("cancelMfaEnrollBtn").addEventListener("click", () => refreshSecurityPage());
+
+  document.getElementById("disableMfaBtn").addEventListener("click", async () => {
+    if (!confirm("Disable Authenticator App 2FA on this account?")) return;
+    if (IS_LIVE_SUPABASE) {
+      const fid = document.getElementById("mfaEnrolledBox").dataset.factorId;
+      const { error } = await sb.auth.mfa.unenroll({ factorId: fid });
+      if (error) toast(error.message, "error");
+      else {
+        toast("2FA disabled.", "info");
+        refreshSecurityPage();
+      }
+      return;
+    }
+    const store = readDemo();
+    store.users[state.user.id].mfa_enabled = false;
+    writeDemo(store);
+    state.profile.mfa_enabled = false;
+    refreshSecurityPage();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Sandbox Demo Quick-Action Buttons
+  // ---------------------------------------------------------------------------
+  document.getElementById("demoLoginUserA").addEventListener("click", async () => {
+    const store = readDemo();
+    store.currentUserId = "demo-user-a";
+    writeDemo(store);
+    await enterAuthenticatedSession(store.users["demo-user-a"]);
+    toast("Signed in as User A — viewing User A's 2 isolated criteria.", "success");
+  });
+
+  document.getElementById("demoSignupUserB").addEventListener("click", () => {
+    document.getElementById("tabSignUp").click();
+    document.getElementById("suName").value = "User B";
+    document.getElementById("suEmail").value = `userb_${Math.floor(Math.random() * 900 + 100)}@outlook.com`;
+    document.getElementById("suPassword").value = "Password123!";
+    toast("Pre-filled User B registration form — click 'Register & Start Setup'!", "info");
+  });
+
+  document.getElementById("resetDemoBtn").addEventListener("click", () => {
+    localStorage.removeItem(DEMO_STORAGE_KEY);
+    toast("Sandbox data reset.", "info");
+    window.location.reload();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Boot Application
+  // ---------------------------------------------------------------------------
+  async function boot() {
+    if (!IS_LIVE_SUPABASE) {
+      document.getElementById("demoRibbon").classList.remove("hidden");
+      document.getElementById("demoQuickLogins").classList.remove("hidden");
+      const store = readDemo();
+      if (store.currentUserId && store.users[store.currentUserId]) {
+        await enterAuthenticatedSession(store.users[store.currentUserId]);
+      } else {
+        showTopLevel("landing");
+      }
+      return;
+    }
+
+    const { data: sessionData } = await sb.auth.getSession();
+    if (sessionData && sessionData.session && sessionData.session.user) {
+      await handlePostLoginSession(sessionData.session.user);
+    } else {
+      showTopLevel("landing");
+    }
+
+    sb.auth.onAuthStateChange(async (event, session) => {
+      if (event === "SIGNED_IN" && session && session.user && (!state.user || state.user.id !== session.user.id)) {
+        await handlePostLoginSession(session.user);
+      } else if (event === "SIGNED_OUT") {
+        showTopLevel("landing");
+      }
+    });
+  }
+
+  boot().catch((err) => toast(`Startup error: ${err.message}`, "error"));
+})();

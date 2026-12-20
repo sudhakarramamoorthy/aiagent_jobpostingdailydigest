@@ -1,0 +1,9 @@
+{
+  "name": "Job Digest Portal",
+  "short_name": "Job Digest",
+  "description": "Multi-user AI Job Digest Configuration Console & Live Job Tracker.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a"
+}

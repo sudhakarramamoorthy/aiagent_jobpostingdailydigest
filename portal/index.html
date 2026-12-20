@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Job Digest Portal — Automated AI Job Scouting</title>
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+</head>
+<body>
+  <!-- Demo Mode Notice (auto-hidden once SUPABASE_URL is set in config.js) -->
+  <div id="demoRibbon" class="demo-ribbon hidden">
+    <span><strong>Interactive Sandbox Mode</strong> (Supabase not yet linked in <code>portal/config.js</code>) — Test <strong>User A</strong> (2 criteria) vs <strong>User B</strong> (new signup &rarr; Self-Help Guide &rarr; 5 criteria) safely in your browser!</span>
+    <button id="resetDemoBtn" class="btn btn-sm" style="background:#ffffff;color:#1e3a8a;border:none;">Reset Demo Data</button>
+  </div>
+
+  <!-- Authenticated Topbar -->
+  <header id="appHeader" class="topbar hidden">
+    <div class="brand">
+      <div class="brand-logo">JD</div>
+      <div>
+        <div class="brand-name">Job Digest Portal</div>
+        <div class="brand-tag">AI-Matched Daily Job Scouting &amp; Live Expiry Tracker</div>
+      </div>
+    </div>
+
+    <nav class="nav-links">
+      <button class="nav-btn active" data-page="criteria">My Job Criteria</button>
+      <button class="nav-btn" data-page="jobs">Job Tracker</button>
+      <button class="nav-btn" data-page="help">How to Use (Self-Help)</button>
+      <button class="nav-btn" data-page="security">Account &amp; 2FA</button>
+    </nav>
+
+    <div class="user-chip">
+      <span id="headerUserEmail"></span>
+      <button id="signOutBtn" class="btn btn-sm" style="background:#1e293b;color:#e2e8f0;border-color:#475569;">Sign Out</button>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 0: PUBLIC LANDING & AUTHENTICATION (Google 2FA + Any Email)      -->
+  <!-- ===================================================================== -->
+  <section id="view-landing">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">JD</div>
+        <div>
+          <div class="brand-name">Job Digest Portal</div>
+          <div class="brand-tag">Automated Multi-Criteria Job Intelligence</div>
+        </div>
+      </div>
+      <div class="user-chip">
+        <span class="badge b-high">Cloudflare + Supabase</span>
+      </div>
+    </header>
+
+    <div class="landing-wrap">
+      <!-- Left: Product Value Prop -->
+      <div>
+        <span class="hero-badge">Automated Daily Career Intelligence</span>
+        <h1 class="hero-title">Configure your job criteria once. Get AI-scored matches every morning.</h1>
+        <p class="hero-desc">
+          Create multiple independent job searches tailored to your target roles, domains, cities, and match thresholds.
+          Our agent scouts live job portals daily, ranks roles by <strong>High Relevance</strong> and <strong>Medium Relevance</strong>,
+          tracks live expiry status, and delivers a clean HTML brief + Excel tracker straight to your inbox.
+        </p>
+
+        <div class="feature-grid">
+          <div class="feature-box">
+            <h3>&#128274; Private Per-User Workspace</h3>
+            <p>Each registered account sees only its own job criteria, locations, and tracked postings—isolated by database Row-Level Security.</p>
+          </div>
+          <div class="feature-box">
+            <h3>&#128994; Smart Relevance Scoring</h3>
+            <p>Automatically classifies roles into <strong>High Relevance</strong>, <strong>Medium Relevance</strong>, and suppresses <strong>Low Relevance</strong> noise.</p>
+          </div>
+          <div class="feature-box">
+            <h3>&#9203; Live Portal Expiry Tracking</h3>
+            <p>Monitors every matched posting as <strong>Active</strong>, <strong>About to Expire</strong>, or <strong>Expired</strong> so you never waste time on closed links.</p>
+          </div>
+          <div class="feature-box">
+            <h3>&#128231; Any Email + 2FA Security</h3>
+            <p>Sign in with Google (inheriting Google 2FA) or register with any email provider plus Google Authenticator (TOTP) 2FA.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Sign In / Register Card -->
+      <div class="auth-card">
+        <div class="auth-tabs">
+          <button id="tabSignIn" class="auth-tab active" type="button">Sign In</button>
+          <button id="tabSignUp" class="auth-tab" type="button">Create Account</button>
+        </div>
+
+        <!-- Google OAuth (Inherits Google 2FA) -->
+        <button id="googleAuthBtn" class="btn btn-google" type="button">
+          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+          </svg>
+          Continue with Google (2FA Ready)
+        </button>
+
+        <div class="divider">or use any email address (Gmail, Zoho, Outlook, Corporate)</div>
+
+        <!-- Sign In Form -->
+        <form id="signInForm">
+          <div class="field">
+            <label for="siEmail">Email Address</label>
+            <input type="email" id="siEmail" required placeholder="you@example.com" autocomplete="email" />
+          </div>
+          <div class="field">
+            <label for="siPassword">Password</label>
+            <input type="password" id="siPassword" required placeholder="Enter your password" autocomplete="current-password" />
+          </div>
+          <button type="submit" id="siSubmitBtn" class="btn btn-primary btn-block">Sign In with Email</button>
+          <button type="button" id="magicLinkBtn" class="btn btn-block" style="margin-top:8px;">Send One-Time Email Login Link</button>
+        </form>
+
+        <!-- Register Form -->
+        <form id="signUpForm" class="hidden">
+          <div class="field">
+            <label for="suName">Full Name</label>
+            <input type="text" id="suName" required placeholder="Your Name" autocomplete="name" />
+          </div>
+          <div class="field">
+            <label for="suEmail">Email Address <span class="muted">(Gmail, Zoho, Outlook, etc.)</span></label>
+            <input type="email" id="suEmail" required placeholder="you@example.com" autocomplete="email" />
+          </div>
+          <div class="field">
+            <label for="suPassword">Create Password <span class="muted">(min 8 chars)</span></label>
+            <input type="password" id="suPassword" required minlength="8" placeholder="At least 8 characters" autocomplete="new-password" />
+          </div>
+          <button type="submit" id="suSubmitBtn" class="btn btn-success btn-block">Register &amp; Start Setup</button>
+          <p class="muted" style="margin:10px 0 0;text-align:center;">
+            New accounts immediately open the <strong>How to Use — Self-Help</strong> guide to configure your automated job emails.
+          </p>
+        </form>
+
+        <!-- Demo Quick-Switch Helper (visible only in Sandbox Demo Mode) -->
+        <div id="demoQuickLogins" class="hidden" style="margin-top:16px;padding-top:14px;border-top:1px dashed #cbd5e1;">
+          <div class="muted" style="font-weight:700;margin-bottom:8px;">Quick Sandbox Test Accounts:</div>
+          <div class="row-gap">
+            <button type="button" id="demoLoginUserA" class="btn btn-sm btn-primary">Login as User A (2 Criteria)</button>
+            <button type="button" id="demoSignupUserB" class="btn btn-sm btn-success">Register User B (First-Time)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 0B: TOTP 2FA CHALLENGE MODAL/SCREEN (When User Has MFA Enrolled) -->
+  <!-- ===================================================================== -->
+  <section id="view-mfa-challenge" class="hidden">
+    <div style="max-width:440px;margin:64px auto;padding:0 16px;">
+      <div class="auth-card">
+        <h2 style="margin:0 0 6px;font-size:20px;">Two-Factor Authentication (2FA)</h2>
+        <p class="muted" style="margin:0 0 16px;">Enter the 6-digit code from your Google Authenticator / TOTP app to complete sign-in.</p>
+        <form id="mfaChallengeForm">
+          <div class="field">
+            <label for="mfaCodeInput">6-Digit Authenticator Code</label>
+            <input type="text" id="mfaCodeInput" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="123456" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Verify &amp; Continue</button>
+          <button type="button" id="mfaCancelBtn" class="btn btn-block" style="margin-top:8px;">Sign Out</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- AUTHENTICATED WORKSPACE PAGES                                         -->
+  <!-- ===================================================================== -->
+  <main id="appMain" class="container hidden">
+    <!-- PAGE 1: HOW TO USE — SELF-HELP ONBOARDING GUIDE -->
+    <section id="page-help" class="hidden">
+      <div class="guide-hero">
+        <div class="row-between">
+          <div>
+            <h1>How to Use &mdash; Self-Help Setup Guide</h1>
+            <p>
+              Welcome! Follow these 4 simple steps to configure your personalized job criteria and activate automated daily email digests.
+              Every account is completely isolated—you only see and manage the criteria you create.
+            </p>
+          </div>
+          <button id="finishOnboardingBtn" class="btn btn-success">Go to My Criteria &rarr;</button>
+        </div>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-card">
+          <div class="step-num">1</div>
+          <h3>Pick Target Roles &amp; Exclusions</h3>
+          <p>List the exact job titles &amp; seniority you want (e.g., <em>Director, Head of IT, CFO</em>) and explicitly list excluded levels (e.g., <em>Intern, Manager, Associate</em>) so irrelevant roles are automatically filtered out.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">2</div>
+          <h3>Define Domain &amp; Keywords</h3>
+          <p>Describe your core industry, platforms, and skills. Add 1–3 concise semicolon-separated search keywords for portals (LinkedIn, Naukri, Indeed, regional hubs).</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">3</div>
+          <h3>Choose Cities &amp; Relevance %</h3>
+          <p>Add your target cities (or Remote) and set your minimum match cutoff (e.g., <strong>&gt;80%</strong>): <strong>&#128994; High Relevance</strong> (&gt;85%) and <strong>&#128992; Medium Relevance</strong> (81–85%) are emailed; <strong>Low Relevance</strong> is auto-suppressed.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">4</div>
+          <h3>Set Recipient Email &amp; Activate</h3>
+          <p>Enter one or more recipient email addresses, keep <strong>Active</strong> toggled ON, and save! You'll automatically receive daily HTML digests + live expiry tracking (<em>Active / About to Expire / Expired</em>).</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Quick-Start Templates (Create a Criteria in 1 Click)</h2>
+            <div class="muted">Pick a template to pre-fill the form, customize it to your profile, and save—you can create up to <span id="helpMaxLimit">5</span> independent job criteria.</div>
+          </div>
+          <button id="startBlankCriteriaBtn" class="btn btn-primary">+ Create Blank Criteria</button>
+        </div>
+        <div class="card-body">
+          <div id="starterTemplatesGrid" class="template-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 2: MY JOB CRITERIA CONSOLE (PER-USER ISOLATED) -->
+    <section id="page-criteria">
+      <div class="row-between" style="margin-bottom:14px;">
+        <div>
+          <h2 style="margin:0;font-size:20px;font-weight:800;">My Job Search Criteria</h2>
+          <div id="criteriaQuotaText" class="muted">Loading your criteria...</div>
+        </div>
+        <div class="row-gap">
+          <button id="openHelpQuickBtn" class="btn btn-sm">&#10067; Self-Help Guide</button>
+          <button id="newCriteriaBtn" class="btn btn-primary">+ New Job Criteria</button>
+        </div>
+      </div>
+
+      <div class="console-grid">
+        <!-- Left Sidebar: User's Criteria Only -->
+        <aside class="card" style="margin-bottom:0;">
+          <div class="card-header">
+            <h3 class="card-title">Your Criteria List</h3>
+            <span id="criteriaCountBadge" class="badge b-blue">0</span>
+          </div>
+          <div class="card-body">
+            <div id="criteriaList" class="criteria-list"></div>
+          </div>
+        </aside>
+
+        <!-- Right: Criteria Editor Form -->
+        <div class="card" style="margin-bottom:0;">
+          <div class="card-header">
+            <div>
+              <h3 id="editorTitle" class="card-title">Select or Create a Job Criteria</h3>
+              <div id="editorSub" class="muted">Changes save directly to your private cloud account</div>
+            </div>
+            <button id="deleteCriteriaBtn" type="button" class="btn btn-danger btn-sm hidden">Delete Criteria</button>
+          </div>
+          <div class="card-body">
+            <div id="editorEmptyState" class="muted" style="text-align:center;padding:36px 12px;">
+              Select a criteria on the left or click <strong>+ New Job Criteria</strong> to configure automated daily emails.
+            </div>
+
+            <form id="criteriaForm" class="hidden">
+              <div class="form-grid">
+                <div>
+                  <label for="c_name">Criteria Name <span class="muted">(shown in email subject &amp; header)</span></label>
+                  <input type="text" id="c_name" required placeholder="e.g. Executive IT Leadership" />
+                </div>
+                <div>
+                  <label for="c_active">Automation Status</label>
+                  <div class="switch-box">
+                    <input type="checkbox" id="c_active" checked />
+                    <span id="c_active_label" style="font-size:13px;font-weight:600;">Active — Daily automated email enabled</span>
+                  </div>
+                </div>
+
+                <div class="full-span">
+                  <label for="c_recipients">Recipient Email(s) <span class="muted">(comma-separated; defaults to your login email)</span></label>
+                  <input type="text" id="c_recipients" placeholder="you@example.com, partner@example.com" />
+                </div>
+
+                <div>
+                  <label for="c_min_score">Minimum Match % Cutoff <span class="muted">(strictly &gt; value, e.g. 80 &rarr; 81%+)</span></label>
+                  <input type="number" id="c_min_score" min="0" max="99" value="80" required />
+                </div>
+                <div>
+                  <label for="c_high_thr">High Relevance % Threshold <span class="muted">(strictly &gt; value, e.g. 85 &rarr; 86%+)</span></label>
+                  <input type="number" id="c_high_thr" min="0" max="99" value="85" required />
+                </div>
+
+                <div class="full-span">
+                  <label for="c_target_roles">Target Seniority &amp; Roles <span class="muted">(comma-separated)</span></label>
+                  <input type="text" id="c_target_roles" required placeholder="Director, Senior Director, Head of IT, CIO" />
+                </div>
+
+                <div class="full-span">
+                  <label for="c_excluded_roles">Excluded Roles <span class="muted">(automatically marked Low Relevance &amp; suppressed)</span></label>
+                  <input type="text" id="c_excluded_roles" placeholder="Intern, Junior, Manager, Associate Director" />
+                </div>
+
+                <div class="full-span">
+                  <label for="c_core_domain">Core Domain, Industry &amp; Skills Pedigree</label>
+                  <textarea id="c_core_domain" rows="3" required placeholder="Describe target industry, platforms, tools, and leadership scope..."></textarea>
+                </div>
+
+                <div class="full-span">
+                  <label for="c_negative_filters">Negative Filters <span class="muted">(domains or languages to suppress)</span></label>
+                  <textarea id="c_negative_filters" rows="2" placeholder="Hands-on L1/L2 ops, mandatory non-English languages..."></textarea>
+                </div>
+
+                <div>
+                  <label for="c_keywords">Portal Search Keywords <span class="muted">(1–3 semicolon-separated queries)</span></label>
+                  <input type="text" id="c_keywords" placeholder="Director of IT Retail OR ERP; Head of IT OR CIO" />
+                </div>
+                <div>
+                  <label for="c_comp_format">Compensation Display Format</label>
+                  <input type="text" id="c_comp_format" placeholder="Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)" />
+                </div>
+
+                <!-- Locations Grid -->
+                <div class="full-span" style="margin-top:6px;">
+                  <div class="row-between" style="margin-bottom:8px;">
+                    <label style="margin:0;">Target Locations</label>
+                    <button type="button" id="addLocationRowBtn" class="btn btn-sm">+ Add City / Hub</button>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="loc-table">
+                      <thead>
+                        <tr>
+                          <th style="width:38%;">Country / Region</th>
+                          <th style="width:42%;">City / Hub</th>
+                          <th style="width:12%;text-align:center;">Active</th>
+                          <th style="width:8%;"></th>
+                        </tr>
+                      </thead>
+                      <tbody id="locationsBody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div class="row-between" style="margin-top:18px;padding-top:16px;border-top:1px solid #e2e8f0;">
+                <span class="muted">Only you can view or modify this criteria.</span>
+                <button type="submit" id="saveCriteriaBtn" class="btn btn-success">&#128190; Save Job Criteria</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 3: LIVE JOB TRACKER (PER-USER ISOLATED) -->
+    <section id="page-jobs" class="hidden">
+      <div class="row-between" style="margin-bottom:14px;">
+        <div class="row-gap">
+          <select id="trackerCriteriaSelect" style="width:260px;"></select>
+          <select id="trackerStatusFilter" style="width:170px;">
+            <option value="ALL">All Statuses</option>
+            <option value="Active">Active</option>
+            <option value="About to Expire">About to Expire</option>
+            <option value="Expired">Expired</option>
+          </select>
+          <input type="text" id="trackerSearchInput" placeholder="Search role, company, city..." style="width:230px;" />
+        </div>
+        <button id="exportCsvBtn" class="btn btn-primary btn-sm">&#11015; Export CSV</button>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card"><div class="muted">Matched Roles</div><div id="kpiTotal" class="kpi-val">0</div></div>
+        <div class="kpi-card"><div class="muted">Active on Portal</div><div id="kpiActive" class="kpi-val" style="color:#15803d;">0</div></div>
+        <div class="kpi-card"><div class="muted">About to Expire</div><div id="kpiAbout" class="kpi-val" style="color:#b45309;">0</div></div>
+        <div class="kpi-card"><div class="muted">Expired / Closed</div><div id="kpiExpired" class="kpi-val" style="color:#b91c1c;">0</div></div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap" style="border:none;border-radius:0;">
+          <table>
+            <thead>
+              <tr>
+                <th>Date Added</th>
+                <th>Status</th>
+                <th>Relevance</th>
+                <th>Role &amp; Organization</th>
+                <th>Location</th>
+                <th>Comp &amp; Tax</th>
+                <th>Fit Summary</th>
+                <th>Apply</th>
+              </tr>
+            </thead>
+            <tbody id="jobsTableBody">
+              <tr><td colspan="8" style="text-align:center;color:#64748b;padding:28px;">No tracked postings yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 4: ACCOUNT & 2FA SECURITY -->
+    <section id="page-security" class="hidden">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Account Overview</h2>
+        </div>
+        <div class="card-body">
+          <div class="form-grid">
+            <div>
+              <label>Signed-In Email</label>
+              <div id="secEmail" style="font-weight:700;">—</div>
+            </div>
+            <div>
+              <label>Criteria Allowance</label>
+              <div id="secQuota" style="font-weight:700;">—</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Two-Factor Authentication (Google Authenticator / TOTP 2FA)</h2>
+            <div class="muted">Google Sign-In automatically inherits your Google 2FA. Email/password users can enable Authenticator App 2FA below for maximum account protection.</div>
+          </div>
+          <span id="mfaStatusBadge" class="badge b-paused">Checking...</span>
+        </div>
+        <div class="card-body">
+          <div id="mfaNotEnrolledBox">
+            <p class="muted" style="margin-top:0;">Scan a QR code with <strong>Google Authenticator</strong>, Authy, or 1Password to require a 6-digit code at sign-in.</p>
+            <button id="enrollMfaBtn" class="btn btn-primary">Enable Authenticator 2FA</button>
+          </div>
+
+          <div id="mfaEnrollFlow" class="hidden">
+            <p style="font-size:13.5px;margin-top:0;"><strong>Step 1:</strong> Scan this QR code in Google Authenticator (or enter the secret key manually):</p>
+            <div id="mfaQrWrap" class="mfa-qr"></div>
+            <div class="muted" style="margin-bottom:12px;">Manual Secret: <code id="mfaManualSecret"></code></div>
+            <div class="field" style="max-width:260px;">
+              <label for="mfaVerifyCode">Step 2: Enter 6-Digit Code to Confirm</label>
+              <input type="text" id="mfaVerifyCode" inputmode="numeric" maxlength="6" placeholder="123456" />
+            </div>
+            <div class="row-gap">
+              <button id="confirmMfaBtn" class="btn btn-success">Verify &amp; Activate 2FA</button>
+              <button id="cancelMfaEnrollBtn" class="btn">Cancel</button>
+            </div>
+          </div>
+
+          <div id="mfaEnrolledBox" class="hidden">
+            <p style="font-size:13.5px;color:#166534;font-weight:600;margin-top:0;">&#9989; Authenticator App 2FA is active on your account.</p>
+            <button id="disableMfaBtn" class="btn btn-danger btn-sm">Disable TOTP 2FA</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>
