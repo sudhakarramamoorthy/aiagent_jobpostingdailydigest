@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+"""Permanent Automated E2E & Security Test Suite (Zero Production Impact).
+
+Runs completely offline using local mock HTTP servers for Supabase PostgREST v1
+and Resend API + temporary SQLite DBs — never touches live user data or emails.
+
+Execute with:
+  python -m unittest discover -s tests -v
+"""
+
+from __future__ import annotations
+
+import ast
+import base64
+import io
+import json
+import os
+import py_compile
+import re
+import tempfile
+import threading
+import unittest
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+from openpyxl import load_workbook
+
+import agent
+import cloud_backend
+import migrate_to_supabase
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+class _MockCloudState:
+    def __init__(self) -> None:
+        self.profiles: list[dict[str, Any]] = [
+            {"id": "uid-a", "email": "usera@gmail.com", "full_name": "User A", "onboarding_completed": True, "max_criteria_limit": 5},
+            {"id": "uid-b", "email": "userb@outlook.com", "full_name": "User B", "onboarding_completed": True, "max_criteria_limit": 5},
+        ]
+        self.criteria: list[dict[str, Any]] = [
+            {
+                "id": "cid-a1",
+                "user_id": "uid-a",
+                "name": "Executive IT Leadership",
+                "active": True,
+                "recipient_emails": "usera@gmail.com, backupa@zohomail.in",
+                "min_match_score": 80,
+                "high_relevance_threshold": 85,
+                "target_roles": "Director, Head of IT, CIO",
+                "excluded_roles": "Manager, Associate Director",
+                "core_domain_profile": "Retail Tech, POS, OMS, ERP",
+                "negative_filters": "Helpdesk",
+                "search_keywords": "Director of IT Retail",
+                "comp_format": "Monthly Gross in INR Lakhs",
+                "locations": [{"region": "India", "city": "Bengaluru", "active": True}],
+                "created_at": "2026-12-20T00:00:00Z",
+            },
+            {
+                "id": "cid-a2",
+                "user_id": "uid-a",
+                "name": "Finance Leadership Job Digest",
+                "active": True,
+                "recipient_emails": "usera@gmail.com",
+                "min_match_score": 80,
+                "high_relevance_threshold": 85,
+                "target_roles": "Head of Finance, CFO",
+                "excluded_roles": "Intern, Junior",
+                "core_domain_profile": "Internal Audit, IFRS",
+                "negative_filters": "Payroll",
+                "search_keywords": "Head of Finance",
+                "comp_format": "Monthly Gross in INR Lakhs",
+                "locations": [{"region": "India", "city": "Chennai", "active": True}],
+                "created_at": "2026-12-20T00:01:00Z",
+            },
+        ] + [
+            {
+                "id": f"cid-b{i}",
+                "user_id": "uid-b",
+                "name": f"User B Role #{i}",
+                "active": True,
+                "recipient_emails": "userb@outlook.com, b2@gmail.com, b3@zohomail.in" if i == 1 else "userb@outlook.com",
+                "min_match_score": 80,
+                "high_relevance_threshold": 85,
+                "target_roles": "Director of Product",
+                "excluded_roles": "Intern",
+                "core_domain_profile": "SaaS Product",
+                "negative_filters": "Hardware",
+                "search_keywords": "Director of IT Retail" if i == 1 else f"Director of Product {i}",
+                "comp_format": "Annual INR Lakhs",
+                "locations": [{"region": "India", "city": "Bengaluru", "active": True}],
+                "created_at": f"2026-12-20T00:0{i+1}:00Z",
+            }
+            for i in range(1, 6)
+        ]
+        self.tracked_jobs: list[dict[str, Any]] = []
+        self.resend_emails: list[dict[str, Any]] = []
+        self.last_auth_headers: list[dict[str, str]] = []
+
+
+def _start_mock_cloud_server(state: _MockCloudState) -> tuple[HTTPServer, str]:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send_json(self, code: int, body: Any) -> None:
+            raw = json.dumps(body).encode("utf-8") if body is not None else b""
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            if raw:
+                self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            state.last_auth_headers.append(
+                {
+                    "apikey": self.headers.get("apikey", ""),
+                    "authorization": self.headers.get("Authorization", ""),
+                }
+            )
+
+            if parsed.path == "/rest/v1/jd_user_profiles":
+                rows = list(state.profiles)
+                if "email" in qs:
+                    target = qs["email"][0].replace("ilike.", "").lower()
+                    rows = [r for r in rows if r["email"].lower() == target]
+                return self._send_json(200, rows)
+
+            if parsed.path == "/rest/v1/jd_job_criteria":
+                rows = list(state.criteria)
+                if "active" in qs and qs["active"][0] == "eq.true":
+                    rows = [r for r in rows if r["active"]]
+                if "user_id" in qs:
+                    uid = qs["user_id"][0].replace("eq.", "")
+                    rows = [r for r in rows if r["user_id"] == uid]
+                return self._send_json(200, rows)
+
+            if parsed.path == "/rest/v1/jd_tracked_jobs":
+                rows = list(state.tracked_jobs)
+                if "criteria_id" in qs:
+                    cid = qs["criteria_id"][0].replace("eq.", "")
+                    rows = [r for r in rows if r["criteria_id"] == cid]
+                if "match_score" in qs and qs["match_score"][0].startswith("gt."):
+                    thr = int(qs["match_score"][0][3:])
+                    rows = [r for r in rows if int(r["match_score"]) > thr]
+                if "status" in qs and qs["status"][0].startswith("neq."):
+                    excl = qs["status"][0][4:]
+                    rows = [r for r in rows if r["status"] != excl]
+                if "first_seen_at" in qs and qs["first_seen_at"][0].startswith("lt."):
+                    cutoff = qs["first_seen_at"][0][3:]
+                    rows = [r for r in rows if str(r.get("first_seen_at") or "") < cutoff]
+                return self._send_json(200, rows)
+
+            self._send_json(404, {"error": parsed.path})
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+            parsed = urllib.parse.urlparse(self.path)
+
+            if parsed.path == "/resend/emails":
+                if self.headers.get("Authorization") != "Bearer re_ci_test_key":
+                    return self._send_json(401, {"error": "invalid_key"})
+                state.resend_emails.append(body)
+                return self._send_json(200, {"id": f"email_{len(state.resend_emails)}"})
+
+            if parsed.path == "/rest/v1/jd_tracked_jobs":
+                items = body if isinstance(body, list) else [body]
+                existing = {(j["criteria_id"], j["job_key"]) for j in state.tracked_jobs}
+                for item in items:
+                    k = (item["criteria_id"], item["job_key"])
+                    if k not in existing:
+                        existing.add(k)
+                        state.tracked_jobs.append(item)
+                return self._send_json(201, None)
+
+            if parsed.path == "/rest/v1/jd_job_criteria":
+                row = dict(body)
+                row["id"] = f"cid-created-{len(state.criteria)+1}"
+                state.criteria.append(row)
+                return self._send_json(201, [row])
+
+            self._send_json(404, {"error": parsed.path})
+
+        def do_PATCH(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+
+            if parsed.path == "/rest/v1/jd_tracked_jobs":
+                cid = qs.get("criteria_id", [""])[0].replace("eq.", "")
+                jkey = qs.get("job_key", [""])[0].replace("eq.", "")
+                for row in state.tracked_jobs:
+                    if row["criteria_id"] == cid and row["job_key"] == jkey:
+                        row.update(body)
+                return self._send_json(204, None)
+
+            if parsed.path == "/rest/v1/jd_user_profiles":
+                uid = qs.get("id", [""])[0].replace("eq.", "")
+                for row in state.profiles:
+                    if row["id"] == uid:
+                        row.update(body)
+                return self._send_json(204, None)
+
+            self._send_json(404, {"error": parsed.path})
+
+        def do_DELETE(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == "/rest/v1/jd_tracked_jobs":
+                cutoff = qs.get("first_seen_at", [""])[0].replace("lt.", "")
+                deleted = [r for r in state.tracked_jobs if str(r.get("first_seen_at") or "") < cutoff]
+                state.tracked_jobs[:] = [r for r in state.tracked_jobs if str(r.get("first_seen_at") or "") >= cutoff]
+                return self._send_json(200, deleted)
+            self._send_json(404, {"error": parsed.path})
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
+    def test_python311_syntax_and_no_fstring_backslashes(self) -> None:
+        targets = [
+            ROOT_DIR / "agent.py",
+            ROOT_DIR / "cloud_backend.py",
+            ROOT_DIR / "migrate_to_supabase.py",
+        ]
+        for path in targets:
+            py_compile.compile(str(path), doraise=True)
+            src = path.read_text(encoding="utf-8")
+            tree = ast.parse(src, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.JoinedStr):
+                    for val in node.values:
+                        if isinstance(val, ast.FormattedValue):
+                            seg = ast.get_source_segment(src, val) or ""
+                            self.assertNotIn(
+                                "\\",
+                                seg,
+                                f"Python 3.11 incompatible backslash in f-string at {path.name}:{val.lineno}",
+                            )
+
+    def test_portal_dom_ids_security_headers_and_no_leaked_secrets(self) -> None:
+        portal_dir = ROOT_DIR / "portal"
+        index_html = (portal_dir / "index.html").read_text(encoding="utf-8")
+        app_js = (portal_dir / "app.js").read_text(encoding="utf-8")
+        config_js = (portal_dir / "config.js").read_text(encoding="utf-8")
+        headers_txt = (portal_dir / "_headers").read_text(encoding="utf-8")
+        manifest = json.loads((portal_dir / "manifest.json").read_text(encoding="utf-8"))
+        wrangler = json.loads((ROOT_DIR / "wrangler.jsonc").read_text(encoding="utf-8"))
+
+        # Every getElementById referenced in app.js must exist in index.html
+        js_ids = set(re.findall(r'getElementById\("([^"]+)"\)', app_js))
+        missing = [el_id for el_id in sorted(js_ids) if f'id="{el_id}"' not in index_html]
+        self.assertEqual(missing, [], f"Missing DOM IDs in portal/index.html: {missing}")
+
+        # Verify 3-slot recipient inputs (#1 disabled/readonly default, #2/#3 optional)
+        self.assertIn('id="c_recipient_1"', index_html)
+        self.assertIn('id="c_recipient_2"', index_html)
+        self.assertIn('id="c_recipient_3"', index_html)
+
+        # Ensure NO secret key ever leaks into public frontend files
+        for fname, text in [("index.html", index_html), ("app.js", app_js), ("config.js", config_js)]:
+            self.assertNotIn("sb_secret_", text, f"Secret Supabase key found in public {fname}!")
+            self.assertNotIn("GOCSPX-", text, f"Google OAuth client secret found in public {fname}!")
+
+        # Security headers & Cloudflare Workers asset directory
+        self.assertIn("Content-Security-Policy:", headers_txt)
+        self.assertIn("X-Frame-Options: DENY", headers_txt)
+        self.assertEqual(manifest.get("display"), "standalone")
+        self.assertEqual(wrangler.get("assets", {}).get("directory"), "./portal")
+
+    def test_supabase_rls_schema_completeness(self) -> None:
+        sql = (ROOT_DIR / "supabase" / "schema.sql").read_text(encoding="utf-8")
+        for required in (
+            "jd_user_profiles",
+            "jd_job_criteria",
+            "jd_tracked_jobs",
+            "ENABLE ROW LEVEL SECURITY",
+            "auth.uid() = user_id",
+            "jd_enforce_criteria_quota",
+            "on_auth_user_created_jd",
+        ):
+            self.assertIn(required, sql)
+
+
+class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
+    def setUp(self) -> None:
+        self.state = _MockCloudState()
+        self.server, self.base_url = _start_mock_cloud_server(self.state)
+        self.sb = cloud_backend.SupabaseClient(url=self.base_url, service_role_key="sb_secret_ci_test_key")
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_sb_secret_header_omits_bearer_authorization(self) -> None:
+        self.sb.list_user_profiles()
+        last = self.state.last_auth_headers[-1]
+        self.assertEqual(last["apikey"], "sb_secret_ci_test_key")
+        self.assertEqual(last["authorization"], "")
+
+    def test_multi_tenant_isolation_recipients_excel_and_consolidated_fallback(self) -> None:
+        all_profiles = agent.load_supabase_profiles(self.sb)
+        self.assertEqual(len(all_profiles), 7)
+        user_a = agent.load_supabase_profiles(self.sb, filter_user_email="usera@gmail.com")
+        user_b = agent.load_supabase_profiles(self.sb, filter_user_email="userb@outlook.com")
+        self.assertEqual(len(user_a), 2)
+        self.assertEqual(len(user_b), 5)
+
+        def fake_scout(profile: agent.SearchProfile, seen_keys: set[str] | None = None) -> list[dict[str, Any]]:
+            if profile.user_id == "uid-a":
+                return [
+                    {
+                        "profile_id": profile.profile_id,
+                        "title": "Director of Retail Technology",
+                        "organization": "Global Retail Corp",
+                        "region": "India",
+                        "city": "Bengaluru",
+                        "posted_freshness": "1 day ago · LinkedIn",
+                        "salary_inr": "₹12.0 L – ₹15.0 L/mo",
+                        "tax_rate": "~30%",
+                        "match_score": 92,
+                        "flag": "GREEN",
+                        "reason": "Direct POS/OMS and SAP Retail leadership fit.",
+                        "apply_url": "https://example.com/jobs/a1",
+                        "status": "Active",
+                        "closing_date": "",
+                    },
+                    {
+                        "profile_id": profile.profile_id,
+                        "title": "IT Helpdesk Lead",
+                        "organization": "Noise Corp",
+                        "region": "India",
+                        "city": "Bengaluru",
+                        "posted_freshness": "2 days ago · LinkedIn",
+                        "salary_inr": "₹2.0 L/mo",
+                        "tax_rate": "~20%",
+                        "match_score": 25,
+                        "flag": "RED",
+                        "reason": "Excluded helpdesk role.",
+                        "apply_url": "https://example.com/jobs/a_low",
+                        "status": "Active",
+                        "closing_date": "",
+                    },
+                ]
+            return [
+                {
+                    "profile_id": profile.profile_id,
+                    "title": "Director of Product — SaaS",
+                    "organization": "CloudScale Inc",
+                    "region": "India",
+                    "city": "Bengaluru",
+                    "posted_freshness": "2 days ago · LinkedIn",
+                    "salary_inr": "₹85 L/yr",
+                    "tax_rate": "~30%",
+                    "match_score": 83,
+                    "flag": "ORANGE",
+                    "reason": "Strong SaaS product leadership alignment.",
+                    "apply_url": "https://example.com/jobs/b1",
+                    "status": "Active",
+                    "closing_date": "",
+                }
+            ]
+
+        env_patch = {
+            "RESEND_API_KEY": "re_ci_test_key",
+            "RESEND_API_URL": f"{self.base_url}/resend/emails",
+            "RESEND_FROM": "Job Digest Agent <onboarding@resend.dev>",
+            "EMAIL_PROVIDER": "resend",
+        }
+        with patch.dict(os.environ, env_patch, clear=False), patch.object(
+            agent, "scout_and_flag_jobs", side_effect=fake_scout
+        ), patch.object(agent, "check_single_posting_status", return_value=("Active", "")):
+            # DRY_RUN must never write DB rows or send emails
+            agent.run_profile_pipeline(user_a[0], supabase_client=self.sb, dry_run=True)
+            self.assertEqual(len(self.state.tracked_jobs), 0)
+            self.assertEqual(len(self.state.resend_emails), 0)
+
+            # Live run for User A[0] and User B[0]
+            agent.run_profile_pipeline(user_a[0], supabase_client=self.sb, dry_run=False)
+            agent.run_profile_pipeline(user_b[0], supabase_client=self.sb, dry_run=False)
+            self.assertEqual(len(self.state.resend_emails), 2)
+
+            mail_a, mail_b = self.state.resend_emails
+            self.assertEqual(mail_a["to"], ["usera@gmail.com", "backupa@zohomail.in"])
+            self.assertEqual(mail_b["to"], ["userb@outlook.com", "b2@gmail.com", "b3@zohomail.in"])
+            self.assertNotIn("Green", mail_a["subject"])
+            self.assertNotIn("2026", mail_a["subject"])
+            self.assertIn("High Relevance", mail_a["html"])
+            self.assertIn("Global Retail Corp", mail_a["html"])
+            self.assertNotIn("CloudScale Inc", mail_a["html"])
+            self.assertIn("CloudScale Inc", mail_b["html"])
+            self.assertNotIn("Global Retail Corp", mail_b["html"])
+
+            # Verify valid Excel attachment
+            wb = load_workbook(io.BytesIO(base64.b64decode(mail_a["attachments"][0]["content"])))
+            self.assertEqual(wb.sheetnames, ["Job Listings", "Summary"])
+            self.assertEqual(wb["Job Listings"]["D2"].value, "High Relevance")
+
+            # Second run with identical postings -> consolidated fallback
+            res_a2 = agent.run_profile_pipeline(user_a[0], supabase_client=self.sb, dry_run=False)
+            self.assertEqual(res_a2["delta_stats"]["duplicates_skipped"], 2)
+            self.assertIn("(Consolidated Open Roles)", self.state.resend_emails[2]["subject"])
+
+    def test_shared_linkedin_scrape_cache(self) -> None:
+        agent.clear_scrape_cache()
+        calls = {"n": 0}
+        sample_html = (
+            '<li><h3 class="base-search-card__title">Director of IT Retail</h3>'
+            '<h4 class="base-search-card__subtitle">Acme Retail</h4>'
+            '<a class="base-card__full-link" href="https://in.linkedin.com/jobs/view/999"></a>'
+            '<span class="job-search-card__location">Bengaluru, India</span>'
+            '<time datetime="2026-12-20">1 day ago</time></li>'
+        )
+
+        class _FakeResp:
+            def __enter__(self) -> "_FakeResp":
+                return self
+
+            def __exit__(self, *a: Any) -> None:
+                return None
+
+            def read(self) -> bytes:
+                return sample_html.encode("utf-8")
+
+        def fake_urlopen(req: Any, timeout: int = 12) -> _FakeResp:
+            calls["n"] += 1
+            return _FakeResp()
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            r1 = agent._fetch_linkedin_hub_jobs("India", "Bengaluru", ["Director of IT Retail"])
+            r2 = agent._fetch_linkedin_hub_jobs("India", "Bengaluru", ["Director of IT Retail"])
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(len(r1), 1)
+        self.assertEqual(len(r2), 1)
+
+    def test_monthly_30_day_purge_supabase_and_sqlite(self) -> None:
+        jan1_ist = datetime(2027, 1, 1, 10, 0, 0, tzinfo=agent.IST)
+        dec21_ist = datetime(2026, 12, 21, 10, 0, 0, tzinfo=agent.IST)
+        jan1_utc = jan1_ist.astimezone(timezone.utc)
+
+        self.state.tracked_jobs = [
+            {"id": "old-45", "criteria_id": "cid-a1", "job_key": "k1", "first_seen_at": (jan1_utc - timedelta(days=45)).isoformat(timespec="seconds")},
+            {"id": "old-31", "criteria_id": "cid-a1", "job_key": "k2", "first_seen_at": (jan1_utc - timedelta(days=31)).isoformat(timespec="seconds")},
+            {"id": "fresh-10", "criteria_id": "cid-a1", "job_key": "k3", "first_seen_at": (jan1_utc - timedelta(days=10)).isoformat(timespec="seconds")},
+        ]
+
+        # Non-1st day skips purge
+        skipped = agent.maybe_run_monthly_purge(storage_mode="supabase", supabase_client=self.sb, now_ist=dec21_ist)
+        self.assertFalse(skipped["ran"])
+        self.assertEqual(len(self.state.tracked_jobs), 3)
+
+        # 1st of month dry-run deletes nothing
+        dry = agent.maybe_run_monthly_purge(storage_mode="supabase", supabase_client=self.sb, now_ist=jan1_ist, dry_run=True)
+        self.assertTrue(dry["ran"])
+        self.assertEqual(dry["purged_count"], 2)
+        self.assertEqual(len(self.state.tracked_jobs), 3)
+
+        # 1st of month live purges only >30d rows
+        live = agent.maybe_run_monthly_purge(storage_mode="supabase", supabase_client=self.sb, now_ist=jan1_ist, dry_run=False)
+        self.assertTrue(live["ran"])
+        self.assertEqual(live["purged_count"], 2)
+        self.assertEqual([r["id"] for r in self.state.tracked_jobs], ["fresh-10"])
+
+        # SQLite monthly purge on isolated temp DB
+        with tempfile.TemporaryDirectory() as td:
+            tmp_db = Path(td) / "temp_purge.db"
+            conn = agent.init_db(tmp_db)
+            for key, age in [("old", 35), ("keep", 5)]:
+                ts = (jan1_utc - timedelta(days=age)).isoformat(timespec="seconds")
+                conn.execute(
+                    """
+                    INSERT INTO seen_jobs (
+                        profile_id, job_key, title, organization, region, city,
+                        match_score, flag, reason, salary_inr, tax_rate, apply_url,
+                        posted_freshness, status, closing_date, last_checked_at, created_at
+                    ) VALUES ('p1', ?, 'Director', 'Org', 'India', 'Chennai', 90, 'GREEN', 'Fit', '12L', '30%', 'https://x', '', 'Active', '', ?, ?)
+                    """,
+                    (key, ts, ts),
+                )
+            conn.commit()
+            conn.close()
+
+            sq_res = agent.maybe_run_monthly_purge(storage_mode="local", db_path=tmp_db, now_ist=jan1_ist, dry_run=False)
+            self.assertEqual(sq_res["purged_count"], 1)
+            self.assertEqual(agent.get_seen_job_keys(db_path=tmp_db, profile_id="p1"), {"keep"})
+
+    def test_idempotent_migration_dry_run_on_local_config(self) -> None:
+        dry = migrate_to_supabase.migrate(owner_email="usera@gmail.com", dry_run=True)
+        self.assertGreaterEqual(dry["profiles_found"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
