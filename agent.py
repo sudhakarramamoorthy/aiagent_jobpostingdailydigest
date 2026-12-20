@@ -1133,6 +1133,19 @@ def check_and_update_job_statuses(
 # ---------------------------------------------------------------------------
 
 
+RELEVANCE_LABELS = {
+    "GREEN": "High Relevance",
+    "ORANGE": "Medium Relevance",
+    "GREY": "Borderline",
+    "RED": "Low Relevance",
+}
+
+
+def relevance_label(flag: str) -> str:
+    """Map internal tier code to human-readable relevance label."""
+    return RELEVANCE_LABELS.get(str(flag or "").strip().upper(), str(flag or ""))
+
+
 def export_profile_excel(
     profile: SearchProfile,
     db_path: Path = DEFAULT_DB_PATH,
@@ -1155,7 +1168,7 @@ def export_profile_excel(
         "Date_Added",
         "Status",
         "Match_%",
-        "Flag",
+        "Relevance",
         "Job_Title",
         "Organization",
         "Region",
@@ -1190,14 +1203,18 @@ def export_profile_excel(
             Font(name="Calibri", size=10.5, bold=True, color="991B1B"),
         ),
     }
-    flag_styles = {
-        "GREEN": (
+    relevance_styles = {
+        "High Relevance": (
             PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid"),
             Font(name="Calibri", size=10.5, bold=True, color="166534"),
         ),
-        "ORANGE": (
+        "Medium Relevance": (
             PatternFill(start_color="FFEDD5", end_color="FFEDD5", fill_type="solid"),
             Font(name="Calibri", size=10.5, bold=True, color="9A3412"),
+        ),
+        "Low Relevance": (
+            PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid"),
+            Font(name="Calibri", size=10.5, bold=True, color="991B1B"),
         ),
     }
 
@@ -1221,7 +1238,7 @@ def export_profile_excel(
                 date_added,
                 job.get("status", STATUS_ACTIVE),
                 int(job["match_score"]),
-                job["flag"],
+                relevance_label(job["flag"]),
                 job["title"],
                 job["organization"],
                 job["region"],
@@ -1263,12 +1280,12 @@ def export_profile_excel(
         score_cell.alignment = Alignment(horizontal="center", vertical="top")
         score_cell.number_format = '0"%"'
 
-        # Style Flag cell (col 4)
-        flag_cell = ws.cell(row=row_idx, column=4)
-        flag_val = str(flag_cell.value or "")
-        if flag_val in flag_styles:
-            flag_cell.fill, flag_cell.font = flag_styles[flag_val]
-            flag_cell.alignment = Alignment(horizontal="center", vertical="top")
+        # Style Relevance cell (col 4)
+        rel_cell = ws.cell(row=row_idx, column=4)
+        rel_val = str(rel_cell.value or "")
+        if rel_val in relevance_styles:
+            rel_cell.fill, rel_cell.font = relevance_styles[rel_val]
+            rel_cell.alignment = Alignment(horizontal="center", vertical="top")
 
         # Make Apply_URL clickable hyperlink (col 12)
         url_cell = ws.cell(row=row_idx, column=12)
@@ -1281,7 +1298,7 @@ def export_profile_excel(
         1: 14,
         2: 18,
         3: 11,
-        4: 11,
+        4: 18,
         5: 38,
         6: 28,
         7: 16,
@@ -1302,18 +1319,18 @@ def export_profile_excel(
     active_count = sum(1 for j in jobs if j.get("status") == STATUS_ACTIVE)
     about_count = sum(1 for j in jobs if j.get("status") == STATUS_ABOUT_TO_EXPIRE)
     expired_count = sum(1 for j in jobs if j.get("status") == STATUS_EXPIRED)
-    green_count = sum(1 for j in jobs if int(j["match_score"]) > profile.green_threshold)
-    orange_count = len(jobs) - green_count
+    high_count = sum(1 for j in jobs if int(j["match_score"]) > profile.green_threshold)
+    medium_count = len(jobs) - high_count
 
     ws_sum.append(["Metric", "Value"])
     summary_rows = [
         ("Profile ID", profile.profile_id),
         ("Profile Name", profile.profile_name),
         ("Recipient Email(s)", ", ".join(profile.recipients) or "Default GMAIL_USER"),
-        ("Qualifying Match Threshold", f">{profile.min_match_score}% (Green >{profile.green_threshold}%, Orange {profile.orange_floor}–{profile.green_threshold}%)"),
+        ("Qualifying Match Threshold", f">{profile.min_match_score}% (High Relevance >{profile.green_threshold}%, Medium Relevance {profile.orange_floor}–{profile.green_threshold}%)"),
         ("Total Qualifying Roles Tracked", len(jobs)),
-        ("Green Flag Roles", green_count),
-        ("Orange Flag Roles", orange_count),
+        ("High Relevance Roles", high_count),
+        ("Medium Relevance Roles", medium_count),
         ("Active Roles", active_count),
         ("About to Expire Roles", about_count),
         ("Expired Roles", expired_count),
@@ -1985,9 +2002,9 @@ def build_newsletter_html(
         )
     else:
         empty_green_msg = (
-            f"No consolidated Green Flag (&gt;{green_thr}%) open roles on file."
+            f"No consolidated High Relevance (&gt;{green_thr}%) open roles on file."
             if is_consolidated
-            else f"No net-new Green Flag (&gt;{green_thr}%) roles detected today."
+            else f"No net-new High Relevance (&gt;{green_thr}%) roles detected today."
         )
         green_cards = (
             '<div style="padding:14px 16px;background-color:#f8fafc;border:1px dashed #cbd5e1;'
@@ -2001,9 +2018,9 @@ def build_newsletter_html(
         )
     else:
         empty_orange_msg = (
-            f"No consolidated Orange Flag ({orange_floor}%&ndash;{green_thr}%) open roles on file."
+            f"No consolidated Medium Relevance ({orange_floor}%&ndash;{green_thr}%) open roles on file."
             if is_consolidated
-            else f"No net-new Orange Flag ({orange_floor}%&ndash;{green_thr}%) roles detected today."
+            else f"No net-new Medium Relevance ({orange_floor}%&ndash;{green_thr}%) roles detected today."
         )
         orange_cards = (
             '<div style="padding:14px 16px;background-color:#f8fafc;border:1px dashed #cbd5e1;'
@@ -2015,7 +2032,7 @@ def build_newsletter_html(
             f'{html.escape(date_label)} &nbsp;&bull;&nbsp; '
             f'<strong style="color:#fde68a;">0 New Roles Today</strong> &nbsp;&bull;&nbsp; '
             f'Consolidated Open Roles (&gt;{min_score}% Fit): <strong style="color:#ffffff;">{total_count}</strong> '
-            f'({len(green_jobs)} Green &middot; {len(orange_jobs)} Orange)'
+            f'({len(green_jobs)} High Relevance &middot; {len(orange_jobs)} Medium Relevance)'
         )
         consolidated_banner_html = (
             '<div style="margin:0 0 20px 0;padding:14px 16px;background-color:#eff6ff;'
@@ -2034,7 +2051,7 @@ def build_newsletter_html(
         header_summary_html = (
             f'{html.escape(date_label)} &nbsp;&bull;&nbsp; '
             f'<strong style="color:#ffffff;">{total_count} Net-New Role{"s" if total_count != 1 else ""} (&gt;{min_score}% Fit)</strong> '
-            f'&nbsp;({len(green_jobs)} Green &middot; {len(orange_jobs)} Orange)'
+            f'&nbsp;({len(green_jobs)} High Relevance &middot; {len(orange_jobs)} Medium Relevance)'
         )
         consolidated_banner_html = ""
 
@@ -2080,7 +2097,7 @@ def build_newsletter_html(
             <td style="padding:24px;">
               {consolidated_banner_html}
               <div style="font-size:16px;font-weight:700;color:#14532d;margin:0 0 4px 0;">
-                &#128994; Green Flag Matches &mdash; Above {green_thr}%
+                &#128994; High Relevance Matches &mdash; Above {green_thr}%
               </div>
               <div style="font-size:12.5px;color:#64748b;margin:0 0 14px 0;">
                 Top Priority direct matches to your configured role &amp; domain criteria.
@@ -2088,7 +2105,7 @@ def build_newsletter_html(
               {green_cards}
 
               <div style="font-size:16px;font-weight:700;color:#9a3412;margin:22px 0 4px 0;">
-                &#128992; Orange Flag Matches &mdash; {orange_floor}% to {green_thr}%
+                &#128992; Medium Relevance Matches &mdash; {orange_floor}% to {green_thr}%
               </div>
               <div style="font-size:12.5px;color:#64748b;margin:0 0 14px 0;">
                 Strong Contenders aligned with your target profile &amp; geographies.
@@ -2104,7 +2121,7 @@ def build_newsletter_html(
               <div style="margin-bottom:10px;">{locations_summary}</div>
               <div style="color:#64748b;">
                 Configured via <code>{html.escape(resolved_profile.source_config)}</code> (Profile: <code>{html.escape(resolved_profile.profile_id)}</code>).
-                Deduplication is active via <code>job_agent.db</code>; Grey (40%&ndash;{min_score}%) and Red (&lt;40%) postings were auto-suppressed.
+                Deduplication is active via <code>job_agent.db</code>; Borderline (40%&ndash;{min_score}%) and Low Relevance (&lt;40%) postings were auto-suppressed.
               </div>
             </td>
           </tr>
@@ -2140,15 +2157,15 @@ def build_newsletter_plaintext(
         lines.extend(
             [
                 f"NOTE: 0 new relevant roles (>{min_score}%) were posted today; hence sharing the consolidated summary of active/open relevant roles.",
-                f"Consolidated Open Roles (>{min_score}%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)",
+                f"Consolidated Open Roles (>{min_score}%): {len(delta_jobs)} ({len(green_jobs)} High Relevance, {len(orange_jobs)} Medium Relevance)",
             ]
         )
     else:
         lines.append(
-            f"Net-New Roles (>{min_score}%): {len(delta_jobs)} ({len(green_jobs)} Green, {len(orange_jobs)} Orange)"
+            f"Net-New Roles (>{min_score}%): {len(delta_jobs)} ({len(green_jobs)} High Relevance, {len(orange_jobs)} Medium Relevance)"
         )
 
-    lines.extend(["", f"=== GREEN FLAG MATCHES (ABOVE {green_thr}%) ==="])
+    lines.extend(["", f"=== HIGH RELEVANCE MATCHES (ABOVE {green_thr}%) ==="])
     if not green_jobs:
         lines.append("None on file." if is_consolidated else "None today.")
     for job in green_jobs:
@@ -2163,7 +2180,7 @@ def build_newsletter_plaintext(
             ]
         )
 
-    lines.append(f"=== ORANGE FLAG MATCHES ({orange_floor}% TO {green_thr}%) ===")
+    lines.append(f"=== MEDIUM RELEVANCE MATCHES ({orange_floor}% TO {green_thr}%) ===")
     if not orange_jobs:
         lines.append("None on file." if is_consolidated else "None today.")
     for job in orange_jobs:
@@ -2184,7 +2201,7 @@ def build_newsletter_plaintext(
     lines.extend(
         [
             f"Active Locations Scouted: {format_locations_inline(active_locations)}",
-            f"Grey (40%-{min_score}%) and Red (<40%) roles were auto-filtered and saved to job_agent.db.",
+            f"Borderline (40%-{min_score}%) and Low Relevance (<40%) roles were auto-filtered and saved to job_agent.db.",
         ]
     )
     return "\n".join(lines)
@@ -2232,21 +2249,13 @@ def send_newsletter_email(
 
     recipients = resolved_profile.recipients or [sender]
     now_ist = datetime.now(IST)
-    green_count = sum(1 for j in qualifying if int(j.get("match_score", 0)) > resolved_profile.green_threshold)
-    orange_count = len(qualifying) - green_count
 
-    if consolidated_mode:
-        subject = (
-            f"{resolved_profile.profile_name} ({now_ist.strftime('%d %b %Y')}): "
-            f"0 New Roles — {len(qualifying)} Consolidated Open Role{'s' if len(qualifying) != 1 else ''} "
-            f"[{green_count} Green, {orange_count} Orange]"
-        )
-    else:
-        subject = (
-            f"{resolved_profile.profile_name} ({now_ist.strftime('%d %b %Y')}): "
-            f"{len(qualifying)} New Role{'s' if len(qualifying) != 1 else ''} "
-            f"[{green_count} Green, {orange_count} Orange]"
-        )
+    base_subject = (
+        resolved_profile.profile_name
+        if "digest" in resolved_profile.profile_name.lower()
+        else f"{resolved_profile.profile_name} — Daily Job Digest"
+    )
+    subject = f"{base_subject} (Consolidated Open Roles)" if consolidated_mode else base_subject
 
     excel_name = attachment_path.name if (attachment_path and attachment_path.exists()) else None
     plain_body = build_newsletter_plaintext(

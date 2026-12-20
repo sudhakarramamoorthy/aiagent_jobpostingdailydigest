@@ -398,7 +398,7 @@
                   <input type="number" id="min_match_score" min="0" max="99" value="80" required />
                 </div>
                 <div>
-                  <label for="green_threshold">Green Flag % Threshold <span class="hint">(strictly greater than, e.g. 85 &rarr; 86%+)</span></label>
+                  <label for="green_threshold">High Relevance % Threshold <span class="hint">(strictly greater than, e.g. 85 &rarr; 86%+)</span></label>
                   <input type="number" id="green_threshold" min="0" max="99" value="85" required />
                 </div>
 
@@ -833,7 +833,7 @@
         const res = await api(`/api/run/${encodeURIComponent(pid)}`, { method: "POST" });
         const d = res.result.delta_stats;
         showToast(
-          `Completed ${pid}! New: ${d.new_green} Green, ${d.new_orange} Orange. Email sent: ${res.result.email_sent}.`,
+          `Completed ${pid}! New: ${d.new_green} High Relevance, ${d.new_orange} Medium Relevance. Email sent: ${res.result.email_sent}.`,
           "success"
         );
         await loadGitStatus();
@@ -871,7 +871,8 @@
         .map((j) => {
           const statusCls =
             j.status === "Expired" ? "badge-expired" : j.status === "About to Expire" ? "badge-about" : "badge-active";
-          const flagCls = j.flag === "GREEN" ? "badge-green" : "badge-orange";
+          const flagCls = j.flag === "GREEN" ? "badge-green" : j.flag === "RED" ? "badge-expired" : "badge-orange";
+          const relText = j.flag === "GREEN" ? "High Relevance" : j.flag === "RED" ? "Low Relevance" : "Medium Relevance";
           const linkHtml = /^https?:\/\//i.test(j.apply_url || "")
             ? `<a class="btn btn-sm btn-primary" href="${escapeHtml(j.apply_url)}" target="_blank" rel="noopener noreferrer">Apply &rarr;</a>`
             : `<span class="hint">${escapeHtml(j.apply_url || "N/A")}</span>`;
@@ -880,7 +881,7 @@
             <tr>
               <td style="white-space:nowrap;">${escapeHtml(j.date_added)}</td>
               <td><span class="badge ${statusCls}">${escapeHtml(j.status)}</span>${closeNote}</td>
-              <td style="white-space:nowrap;"><span class="badge ${flagCls}">${j.match_score}% ${escapeHtml(j.flag)}</span></td>
+              <td style="white-space:nowrap;"><span class="badge ${flagCls}">${j.match_score}% ${relText}</span></td>
               <td><strong>${escapeHtml(j.title)}</strong><div class="hint">${escapeHtml(j.organization)}</div></td>
               <td>${escapeHtml(j.city)}<div class="hint">${escapeHtml(j.region)}</div></td>
               <td style="white-space:nowrap;">${escapeHtml(j.salary_inr)}<div class="hint">Tax: ${escapeHtml(j.tax_rate)}</div></td>

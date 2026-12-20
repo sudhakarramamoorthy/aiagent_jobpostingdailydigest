@@ -400,7 +400,7 @@
             <input type="number" id="f_min_score" min="0" max="99" value="80" required />
           </div>
           <div>
-            <label for="f_green_thr">Green Flag % <span class="muted">(&gt; value)</span></label>
+            <label for="f_green_thr">High Relevance % <span class="muted">(&gt; value)</span></label>
             <input type="number" id="f_green_thr" min="0" max="99" value="85" required />
           </div>
         </div>
@@ -1000,21 +1000,29 @@
         const wb = XLSX.read(fileObj.content.replace(/\s+/g, ""), { type: "base64" });
         const ws = wb.Sheets["Job Listings"] || wb.Sheets[wb.SheetNames[0]];
         const rows = sheetToLowerDicts(ws);
-        state.jobsCache = rows.map((r) => ({
-          date_added: r.date_added || "",
-          status: r.status || "Active",
-          match_score: Number(String(r["match_%"] || "0").replace("%", "")),
-          flag: r.flag || "ORANGE",
-          title: r.job_title || "",
-          organization: r.organization || "",
-          region: r.region || "",
-          city: r.city || "",
-          comp: r.comp_estimate || "",
-          tax: r.eff_tax_rate || "",
-          reason: r.domain_fit_reason || "",
-          url: r.apply_url || "",
-          closing_date: r.closing_date || "",
-        }));
+        state.jobsCache = rows.map((r) => {
+          const rawTier = (r.relevance || r.flag || "Medium Relevance").trim();
+          const isHigh = rawTier.toUpperCase() === "GREEN" || rawTier.toLowerCase().includes("high");
+          const isLow = rawTier.toUpperCase() === "RED" || rawTier.toLowerCase().includes("low");
+          const relevanceLabel = isHigh ? "High Relevance" : isLow ? "Low Relevance" : "Medium Relevance";
+          return {
+            date_added: r.date_added || "",
+            status: r.status || "Active",
+            match_score: Number(String(r["match_%"] || "0").replace("%", "")),
+            isHigh,
+            isLow,
+            relevanceLabel,
+            title: r.job_title || "",
+            organization: r.organization || "",
+            region: r.region || "",
+            city: r.city || "",
+            comp: r.comp_estimate || "",
+            tax: r.eff_tax_rate || "",
+            reason: r.domain_fit_reason || "",
+            url: r.apply_url || "",
+            closing_date: r.closing_date || "",
+          };
+        });
         renderJobsList();
       } catch (err) {
         state.jobsCache = [];
@@ -1045,7 +1053,8 @@
 
       box.innerHTML = filtered
         .map((j) => {
-          const isGreen = j.flag === "GREEN";
+          const isGreen = j.isHigh;
+          const relBadgeCls = j.isHigh ? "b-green" : j.isLow ? "b-expired" : "b-orange";
           const stCls = j.status === "Expired" ? "b-expired" : j.status === "About to Expire" ? "b-about" : "b-active";
           const linkBtn = /^https?:\/\//i.test(j.url)
             ? `<a class="btn btn-primary btn-block btn-sm" href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">View &amp; Apply &rarr;</a>`
@@ -1057,7 +1066,7 @@
                   <div class="job-title">${esc(j.title)}</div>
                   <div class="job-org">${esc(j.organization)}</div>
                 </div>
-                <span class="badge ${isGreen ? "b-green" : "b-orange"}">${j.match_score}%</span>
+                <span class="badge ${relBadgeCls}">${j.match_score}% &bull; ${esc(j.relevanceLabel)}</span>
               </div>
               <div class="muted">&#128205; ${esc(j.city)}, ${esc(j.region)} &bull; Added ${esc(j.date_added)}</div>
               <div class="pill-wrap">
