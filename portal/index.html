@@ -211,8 +211,8 @@
         </div>
         <div class="step-card">
           <div class="step-num">4</div>
-          <h3>Set Recipient Email &amp; Activate</h3>
-          <p>Enter one or more recipient email addresses, keep <strong>Active</strong> toggled ON, and save! You'll automatically receive daily HTML digests + live expiry tracking (<em>Active / About to Expire / Expired</em>).</p>
+          <h3>Set Recipient Emails &amp; Activate</h3>
+          <p>Your login email is automatically set as <strong>Recipient Email #1</strong>, and you can optionally add <strong>Recipient Email #2</strong> and <strong>#3</strong>. Keep <strong>Active</strong> toggled ON and save!</p>
         </div>
       </div>
 
@@ -284,8 +284,20 @@
                 </div>
 
                 <div class="full-span">
-                  <label for="c_recipients">Recipient Email(s) <span class="muted">(comma-separated; defaults to your login email)</span></label>
-                  <input type="text" id="c_recipients" placeholder="you@example.com, partner@example.com" />
+                  <div class="recipients-grid">
+                    <div>
+                      <label for="c_recipient_1">Recipient Email #1 <span class="muted">(Default)</span></label>
+                      <input type="email" id="c_recipient_1" disabled readonly title="Your default login email always receives this digest" />
+                    </div>
+                    <div>
+                      <label for="c_recipient_2">Recipient Email #2 <span class="muted">(Optional)</span></label>
+                      <input type="email" id="c_recipient_2" placeholder="Optional second email" />
+                    </div>
+                    <div>
+                      <label for="c_recipient_3">Recipient Email #3 <span class="muted">(Optional)</span></label>
+                      <input type="email" id="c_recipient_3" placeholder="Optional third email" />
+                    </div>
+                  </div>
                 </div>
 
                 <div>

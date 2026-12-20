@@ -1,7 +1,7 @@
 name: Daily Executive IT Leadership Job Digest
 
 on:
-  # Triggered reliably every day at 07:45 AM IST via cron-job.org -> GitHub workflow_dispatch API
+  # Triggered reliably every day at 10:00 AM IST via cron-job.org -> GitHub workflow_dispatch API
   # (and available for on-demand manual runs in the GitHub Actions UI).
   workflow_dispatch:
 
@@ -11,7 +11,7 @@ permissions:
 jobs:
   run-digest:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -28,9 +28,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Multi-Profile Daily Job Digest Agent
+      - name: Run Multi-Tenant Daily Job Digest Agent
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM: ${{ secrets.RESEND_FROM }}
+          STORAGE_MODE: ${{ secrets.STORAGE_MODE }}
+          EMAIL_PROVIDER: ${{ secrets.EMAIL_PROVIDER }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           CONFIG_EXCEL_URLS: ${{ secrets.CONFIG_EXCEL_URLS }}
@@ -38,7 +44,7 @@ jobs:
           LOCATIONS_SHEET_URL: ${{ secrets.LOCATIONS_SHEET_URL }}
         run: python agent.py
 
-      - name: Commit and push updated deduplication DB and Excel trackers
+      - name: Commit and push updated local DB and Excel trackers (local mode only)
         if: always()
         run: |
           git config user.name "github-actions[bot]"
@@ -50,5 +56,5 @@ jobs:
             git pull --rebase origin main
             git push
           else
-            echo "No changes to job_agent.db or output trackers; skipping commit."
+            echo "No local DB/tracker changes to commit (cloud Supabase mode or no delta)."
           fi

@@ -157,14 +157,25 @@ class SearchProfile:
     comp_format: str = "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)"
     locations: dict[str, list[str]] = field(default_factory=dict)
     source_config: str = "config/Job_Digest_Criteria#1.xlsx"
+    user_id: str = ""
+    criteria_id: str = ""
+    owner_email: str = ""
 
     @property
     def orange_floor(self) -> int:
         return self.min_match_score + 1
 
+    @property
+    def is_cloud_profile(self) -> bool:
+        return bool(self.criteria_id and self.user_id)
+
+    def output_excel_filename(self) -> str:
+        base = self.profile_name if self.is_cloud_profile else self.profile_id
+        safe_id = re.sub(r"[^a-zA-Z0-9_#-]+", "_", base).strip("_") or "profile"
+        return f"{safe_id}_jobs.xlsx"
+
     def output_excel_path(self, output_dir: Path = DEFAULT_OUTPUT_DIR) -> Path:
-        safe_id = re.sub(r"[^a-zA-Z0-9_#-]+", "_", self.profile_id).strip("_") or "profile"
-        return output_dir / f"{safe_id}_jobs.xlsx"
+        return output_dir / self.output_excel_filename()
 
 
 def _build_default_exec_profile(locations: dict[str, list[str]] | None = None) -> SearchProfile:
@@ -583,6 +594,93 @@ def load_search_profiles(
     return [_build_default_exec_profile(load_active_locations())]
 
 
+def load_supabase_profiles(
+    supabase_client: Any,
+    filter_user_email: str = "",
+) -> list[SearchProfile]:
+    """Load active multi-tenant SearchProfiles from Supabase `jd_job_criteria`."""
+    from cloud_backend import parse_locations_json, parse_recipient_list
+
+    user_rows = supabase_client.list_user_profiles(email_filter=filter_user_email)
+    email_by_uid: dict[str, str] = {
+        str(u.get("id") or ""): str(u.get("email") or "").strip()
+        for u in user_rows
+        if u.get("id")
+    }
+
+    if filter_user_email.strip() and not email_by_uid:
+        logger.warning("No Supabase user profile matched TEST_USER_EMAIL='%s'.", filter_user_email)
+        return []
+
+    criteria_rows: list[dict[str, Any]] = []
+    if filter_user_email.strip():
+        for uid in email_by_uid:
+            criteria_rows.extend(supabase_client.list_active_criteria_rows(user_id_filter=uid))
+    else:
+        criteria_rows = supabase_client.list_active_criteria_rows()
+
+    profiles: list[SearchProfile] = []
+    for row in criteria_rows:
+        cid = str(row.get("id") or "").strip()
+        uid = str(row.get("user_id") or "").strip()
+        if not (cid and uid):
+            continue
+
+        owner_email = email_by_uid.get(uid, "")
+        recipients = parse_recipient_list(str(row.get("recipient_emails") or ""), fallback_email=owner_email)
+        locations = parse_locations_json(row.get("locations"))
+        if not locations:
+            logger.warning("Skipping Supabase criteria '%s' (%s) because it has 0 active locations.", row.get("name"), cid)
+            continue
+
+        try:
+            min_score = max(0, min(99, int(row.get("min_match_score", 80))))
+        except (TypeError, ValueError):
+            min_score = 80
+
+        try:
+            green_thr = max(min_score, min(99, int(row.get("high_relevance_threshold", 85))))
+        except (TypeError, ValueError):
+            green_thr = max(min_score, 85)
+
+        target_roles = str(row.get("target_roles") or "").strip()
+        raw_keywords = str(row.get("search_keywords") or "").strip()
+        keywords = [k.strip() for k in re.split(r"[;\n]+", raw_keywords) if k.strip()]
+        if not keywords and target_roles:
+            top_titles = [t.strip() for t in target_roles.split(",") if t.strip()][:3]
+            keywords = [" OR ".join(top_titles)]
+
+        name = str(row.get("name") or f"Criteria {cid[:8]}").strip()
+        profiles.append(
+            SearchProfile(
+                profile_id=f"sb_{cid[:8]}",
+                profile_name=name,
+                recipients=recipients,
+                min_match_score=min_score,
+                green_threshold=green_thr,
+                target_roles=target_roles,
+                excluded_roles=str(row.get("excluded_roles") or "").strip(),
+                core_domain_profile=str(row.get("core_domain_profile") or "").strip(),
+                negative_filters=str(row.get("negative_filters") or "").strip(),
+                search_keywords=keywords,
+                comp_format=str(row.get("comp_format") or "").strip()
+                or "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)",
+                locations=locations,
+                source_config="Job Digest Web Portal (Supabase Cloud)",
+                user_id=uid,
+                criteria_id=cid,
+                owner_email=owner_email,
+            )
+        )
+
+    logger.info(
+        "Loaded %d active multi-tenant profile(s) from Supabase across %d user(s).",
+        len(profiles),
+        len({p.user_id for p in profiles}),
+    )
+    return profiles
+
+
 # ---------------------------------------------------------------------------
 # SQLite Deduplication & Status Memory (Per-Profile, Zero-Data-Loss Migration)
 # ---------------------------------------------------------------------------
@@ -964,6 +1062,111 @@ def filter_delta_and_persist(
     return email_candidates, stats
 
 
+def filter_delta_and_persist_supabase(
+    jobs: list[dict[str, Any]],
+    supabase_client: Any,
+    profile: SearchProfile,
+    dry_run: bool = False,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Deduplicate jobs against Supabase `jd_tracked_jobs`, insert net-new rows, return qualifying delta."""
+    from cloud_backend import flag_to_relevance_tier
+
+    stats = {
+        "total_scouted": len(jobs),
+        "duplicates_skipped": 0,
+        "new_green": 0,
+        "new_orange": 0,
+        "new_grey": 0,
+        "new_red": 0,
+    }
+    email_candidates: list[dict[str, Any]] = []
+    existing_keys = supabase_client.get_seen_job_keys(profile.criteria_id)
+    batch_seen_keys: set[str] = set()
+    now_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    rows_to_insert: list[dict[str, Any]] = []
+    for job in jobs:
+        job_key = build_job_key(job["organization"], job["title"], job["city"])
+        if not job_key.replace("|", "") or job_key in existing_keys or job_key in batch_seen_keys:
+            stats["duplicates_skipped"] += 1
+            continue
+
+        batch_seen_keys.add(job_key)
+        score = int(job["match_score"])
+        flag = determine_flag(
+            score,
+            min_match_score=profile.min_match_score,
+            green_threshold=profile.green_threshold,
+        )
+        job["profile_id"] = profile.profile_id
+        job["job_key"] = job_key
+        job["flag"] = flag
+        job["status"] = job.get("status") or STATUS_ACTIVE
+        job["closing_date"] = job.get("closing_date") or ""
+        job["last_checked_at"] = now_utc
+        job["created_at"] = now_utc
+
+        rows_to_insert.append(
+            {
+                "user_id": profile.user_id,
+                "criteria_id": profile.criteria_id,
+                "job_key": job_key,
+                "title": job["title"],
+                "organization": job["organization"],
+                "region": job["region"],
+                "city": job["city"],
+                "match_score": score,
+                "relevance_tier": flag_to_relevance_tier(flag),
+                "status": job["status"],
+                "closing_date": job["closing_date"],
+                "reason": job["reason"],
+                "salary_estimate": job["salary_inr"],
+                "tax_rate": job["tax_rate"],
+                "apply_url": job["apply_url"],
+                "posted_freshness": job.get("posted_freshness", ""),
+                "first_seen_at": now_utc,
+                "last_checked_at": now_utc,
+            }
+        )
+
+        stats[f"new_{flag.lower()}"] += 1
+        if score > profile.min_match_score:
+            email_candidates.append(job)
+
+    if rows_to_insert and not dry_run:
+        supabase_client.upsert_tracked_jobs(rows_to_insert)
+    elif rows_to_insert and dry_run:
+        logger.info("[%s] DRY_RUN: skipping Supabase insert of %d job(s).", profile.profile_id, len(rows_to_insert))
+
+    email_candidates.sort(
+        key=lambda item: (-int(item["match_score"]), item["organization"].lower(), item["title"].lower())
+    )
+    return email_candidates, stats
+
+
+def get_consolidated_relevant_jobs_supabase(
+    profile: SearchProfile,
+    supabase_client: Any,
+    lookback_days: int | None = None,
+) -> list[dict[str, Any]]:
+    """Return open (Active / About to Expire) qualifying jobs from Supabase for consolidated fallback."""
+    if lookback_days is None:
+        try:
+            lookback_days = int(os.getenv("CONSOLIDATED_LOOKBACK_DAYS", "30"))
+        except ValueError:
+            lookback_days = 30
+    jobs = supabase_client.get_qualifying_jobs(
+        criteria_id=profile.criteria_id,
+        profile_id=profile.profile_id,
+        min_match_score=profile.min_match_score,
+        include_expired=False,
+        lookback_days=lookback_days,
+    )
+    for job in jobs:
+        job["posted_freshness"] = _format_first_seen_label(job.get("created_at", ""))
+    return jobs
+
+
 # ---------------------------------------------------------------------------
 # Live Job Posting Expiry Status Checker (Active / About to Expire / Expired)
 # ---------------------------------------------------------------------------
@@ -1128,6 +1331,54 @@ def check_and_update_job_statuses(
     return counts
 
 
+def check_and_update_job_statuses_supabase(
+    profile: SearchProfile,
+    supabase_client: Any,
+    dry_run: bool = False,
+) -> dict[str, int]:
+    """Re-verify live portal status for non-expired qualifying jobs stored in Supabase."""
+    counts = {"checked": 0, "active": 0, "about_to_expire": 0, "expired": 0}
+    now_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    rows = supabase_client.get_non_expired_qualifying_jobs(
+        criteria_id=profile.criteria_id,
+        min_match_score=profile.min_match_score,
+    )
+    for row in rows:
+        new_status, new_closing = check_single_posting_status(
+            apply_url=str(row.get("apply_url") or ""),
+            created_at_iso=str(row.get("first_seen_at") or ""),
+            existing_closing_date=str(row.get("closing_date") or ""),
+        )
+        counts["checked"] += 1
+        if new_status == STATUS_EXPIRED:
+            counts["expired"] += 1
+        elif new_status == STATUS_ABOUT_TO_EXPIRE:
+            counts["about_to_expire"] += 1
+        else:
+            counts["active"] += 1
+
+        if not dry_run:
+            supabase_client.update_tracked_job_status(
+                criteria_id=profile.criteria_id,
+                job_key=str(row.get("job_key") or ""),
+                status=new_status,
+                closing_date=new_closing,
+                last_checked_at=now_utc,
+            )
+        time.sleep(0.25)
+
+    logger.info(
+        "[%s] Live status check complete (Supabase) | checked=%d | active=%d | about_to_expire=%d | expired=%d",
+        profile.profile_id,
+        counts["checked"],
+        counts["active"],
+        counts["about_to_expire"],
+        counts["expired"],
+    )
+    return counts
+
+
 # ---------------------------------------------------------------------------
 # Per-Profile Formatted Excel Tracker Exporter (output/<profile_id>_jobs.xlsx)
 # ---------------------------------------------------------------------------
@@ -1146,19 +1397,14 @@ def relevance_label(flag: str) -> str:
     return RELEVANCE_LABELS.get(str(flag or "").strip().upper(), str(flag or ""))
 
 
-def export_profile_excel(
+def build_profile_excel_bytes(
     profile: SearchProfile,
-    db_path: Path = DEFAULT_DB_PATH,
-    output_dir: Path = DEFAULT_OUTPUT_DIR,
-) -> Path:
-    """Export all qualifying (> min_match_score) jobs for a profile to a formatted Excel workbook."""
+    jobs: list[dict[str, Any]],
+) -> bytes:
+    """Render a formatted multi-tab Excel tracker (.xlsx) in memory for a profile's qualifying jobs."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    excel_path = profile.output_excel_path(output_dir)
-    jobs = get_qualifying_jobs_for_profile(profile=profile, db_path=db_path, include_expired=True, lookback_days=0)
 
     wb = Workbook()
     ws = wb.active
@@ -1352,8 +1598,28 @@ def export_profile_excel(
     ws_sum.column_dimensions["A"].width = 30
     ws_sum.column_dimensions["B"].width = 75
 
-    wb.save(excel_path)
-    logger.info("[%s] Exported %d qualifying roles to %s.", profile.profile_id, len(jobs), excel_path)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def export_profile_excel(
+    profile: SearchProfile,
+    db_path: Path = DEFAULT_DB_PATH,
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+    jobs: list[dict[str, Any]] | None = None,
+) -> Path:
+    """Export all qualifying (> min_match_score) jobs for a profile to a formatted Excel workbook on disk."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    excel_path = profile.output_excel_path(output_dir)
+    resolved_jobs = (
+        jobs
+        if jobs is not None
+        else get_qualifying_jobs_for_profile(profile=profile, db_path=db_path, include_expired=True, lookback_days=0)
+    )
+    excel_bytes = build_profile_excel_bytes(profile=profile, jobs=resolved_jobs)
+    excel_path.write_bytes(excel_bytes)
+    logger.info("[%s] Exported %d qualifying roles to %s.", profile.profile_id, len(resolved_jobs), excel_path)
     return excel_path
 
 
@@ -1407,8 +1673,24 @@ def _parse_linkedin_search_html(body: str, region: str, hub: str) -> list[dict[s
     return parsed
 
 
-def _fetch_linkedin_hub_jobs(region: str, hub: str, search_keywords: list[str]) -> list[dict[str, str]]:
-    """Fetch last-7-days postings for a target hub from LinkedIn public guest search."""
+# Per-run in-memory LinkedIn scrape cache shared across all multi-tenant users/criteria
+# Key: (region_lower, hub_lower, keywords_lower) -> list of raw job dicts
+_LINKEDIN_SCRAPE_CACHE: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+
+
+def clear_scrape_cache() -> None:
+    """Reset the shared per-run LinkedIn scrape cache."""
+    _LINKEDIN_SCRAPE_CACHE.clear()
+
+
+def _fetch_linkedin_hub_jobs(
+    region: str,
+    hub: str,
+    search_keywords: list[str],
+    scrape_cache: dict[tuple[str, str, str], list[dict[str, str]]] | None = None,
+) -> list[dict[str, str]]:
+    """Fetch last-7-days postings for a target hub from LinkedIn public guest search (with shared cache)."""
+    cache = _LINKEDIN_SCRAPE_CACHE if scrape_cache is None else scrape_cache
     is_remote = region.strip().lower() == "remote"
     primary_city = hub.split("/")[0].strip()
     country_hint = LINKEDIN_REGION_HINTS.get(region.strip().lower(), region.strip())
@@ -1428,6 +1710,15 @@ def _fetch_linkedin_hub_jobs(region: str, hub: str, search_keywords: list[str]) 
     }
 
     for keywords in queries:
+        cache_key = (location_param.lower(), keywords.strip().lower(), "remote" if is_remote else "onsite")
+        if cache_key in cache:
+            for cached_item in cache[cache_key]:
+                copied = dict(cached_item)
+                copied["region"] = region
+                copied["city"] = hub
+                collected.append(copied)
+            continue
+
         query_params: dict[str, Any] = {
             "keywords": keywords,
             "location": location_param,
@@ -1439,12 +1730,15 @@ def _fetch_linkedin_hub_jobs(region: str, hub: str, search_keywords: list[str]) 
 
         url = f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?{urllib.parse.urlencode(query_params)}"
         req = urllib.request.Request(url, headers=headers)
+        hits: list[dict[str, str]] = []
         try:
             with urllib.request.urlopen(req, timeout=12) as resp:
                 body = resp.read().decode("utf-8", errors="ignore")
-            collected.extend(_parse_linkedin_search_html(body, region=region, hub=hub))
+            hits = _parse_linkedin_search_html(body, region=region, hub=hub)
         except Exception as exc:
             logger.debug("LinkedIn public query skipped for %s (%s): %s", hub, keywords, exc)
+        cache[cache_key] = [dict(h) for h in hits]
+        collected.extend(hits)
         time.sleep(0.35)
 
     return collected
@@ -2120,8 +2414,12 @@ def build_newsletter_html(
               <div style="font-weight:700;color:#1e293b;margin-bottom:4px;">Active Target Locations Scouted:</div>
               <div style="margin-bottom:10px;">{locations_summary}</div>
               <div style="color:#64748b;">
-                Configured via <code>{html.escape(resolved_profile.source_config)}</code> (Profile: <code>{html.escape(resolved_profile.profile_id)}</code>).
-                Deduplication is active via <code>job_agent.db</code>; Borderline (40%&ndash;{min_score}%) and Low Relevance (&lt;40%) postings were auto-suppressed.
+                {
+                    "Configured via your Job Digest Web Portal; deduplication is active in your private cloud tracker."
+                    if resolved_profile.is_cloud_profile
+                    else f"Configured via <code>{html.escape(resolved_profile.source_config)}</code> (Profile: <code>{html.escape(resolved_profile.profile_id)}</code>). Deduplication is active via <code>job_agent.db</code>."
+                }
+                Borderline (40%&ndash;{min_score}%) and Low Relevance (&lt;40%) postings were auto-suppressed.
               </div>
             </td>
           </tr>
@@ -2198,13 +2496,29 @@ def build_newsletter_plaintext(
     lines.append("---")
     if excel_filename:
         lines.append(f"Attached Excel Tracker: {excel_filename}")
+    dedup_note = (
+        f"Borderline (40%-{min_score}%) and Low Relevance (<40%) roles were auto-filtered in your private cloud tracker."
+        if resolved_profile.is_cloud_profile
+        else f"Borderline (40%-{min_score}%) and Low Relevance (<40%) roles were auto-filtered and saved to job_agent.db."
+    )
     lines.extend(
         [
             f"Active Locations Scouted: {format_locations_inline(active_locations)}",
-            f"Borderline (40%-{min_score}%) and Low Relevance (<40%) roles were auto-filtered and saved to job_agent.db.",
+            dedup_note,
         ]
     )
     return "\n".join(lines)
+
+
+def _resolve_email_provider(email_provider: str | None = None, resend_api_key: str | None = None) -> str:
+    """Resolve email transport ('resend' or 'gmail'). Defaults to Resend when RESEND_API_KEY is set."""
+    mode = (email_provider or os.getenv("EMAIL_PROVIDER", "auto")).strip().lower()
+    key = (resend_api_key if resend_api_key is not None else os.getenv("RESEND_API_KEY", "")).strip()
+    if mode == "resend":
+        return "resend"
+    if mode == "gmail":
+        return "gmail"
+    return "resend" if key else "gmail"
 
 
 def send_newsletter_email(
@@ -2216,14 +2530,35 @@ def send_newsletter_email(
     is_consolidated: bool = False,
     profile: SearchProfile | None = None,
     attachment_path: Path | None = None,
+    attachment_bytes: bytes | None = None,
+    attachment_filename: str | None = None,
+    supabase_client: Any = None,
+    resend_api_key: str | None = None,
+    resend_from: str | None = None,
+    email_provider: str | None = None,
+    dry_run: bool = False,
+    recipient_override: list[str] | None = None,
 ) -> bool:
-    """Send the formatted HTML newsletter (with optional per-profile Excel attachment) via Gmail SMTP SSL."""
+    """Send the formatted HTML newsletter (+ Excel attachment) via Resend API or Gmail SMTP SSL."""
     resolved_profile = profile or _build_default_exec_profile(active_locations)
     qualifying = [j for j in delta_jobs if int(j.get("match_score", 0)) > resolved_profile.min_match_score]
     consolidated_mode = is_consolidated
 
     if not qualifying and not consolidated_mode:
-        if db_path is not None:
+        if supabase_client is not None and resolved_profile.is_cloud_profile:
+            qualifying = get_consolidated_relevant_jobs_supabase(
+                profile=resolved_profile,
+                supabase_client=supabase_client,
+            )
+            consolidated_mode = True
+            logger.info(
+                "[%s] Zero net-new (>%d%%) roles found today. "
+                "Sending consolidated summary of %d open relevant roles from Supabase.",
+                resolved_profile.profile_id,
+                resolved_profile.min_match_score,
+                len(qualifying),
+            )
+        elif db_path is not None:
             qualifying = get_consolidated_relevant_jobs(db_path=db_path, profile=resolved_profile)
             consolidated_mode = True
             logger.info(
@@ -2242,14 +2577,14 @@ def send_newsletter_email(
             )
             return False
 
+    provider = _resolve_email_provider(email_provider=email_provider, resend_api_key=resend_api_key)
     sender = (gmail_user or os.getenv("GMAIL_USER", "")).strip()
-    app_password = re.sub(r"\s+", "", gmail_app_password or os.getenv("GMAIL_APP_PASSWORD", ""))
-    if not sender or not app_password:
-        raise ValueError("GMAIL_USER and GMAIL_APP_PASSWORD must be configured to send email.")
+    recipients = list(recipient_override) if recipient_override else (list(resolved_profile.recipients) or ([sender] if sender else []))
+    if not recipients:
+        logger.warning("[%s] No recipient email configured; skipping email delivery.", resolved_profile.profile_id)
+        return False
 
-    recipients = resolved_profile.recipients or [sender]
     now_ist = datetime.now(IST)
-
     base_subject = (
         resolved_profile.profile_name
         if "digest" in resolved_profile.profile_name.lower()
@@ -2257,7 +2592,12 @@ def send_newsletter_email(
     )
     subject = f"{base_subject} (Consolidated Open Roles)" if consolidated_mode else base_subject
 
-    excel_name = attachment_path.name if (attachment_path and attachment_path.exists()) else None
+    resolved_bytes: bytes | None = attachment_bytes
+    excel_name: str | None = attachment_filename if attachment_bytes else None
+    if resolved_bytes is None and attachment_path and attachment_path.exists():
+        resolved_bytes = attachment_path.read_bytes()
+        excel_name = attachment_path.name
+
     plain_body = build_newsletter_plaintext(
         qualifying,
         active_locations,
@@ -2275,6 +2615,51 @@ def send_newsletter_email(
         excel_filename=excel_name,
     )
 
+    if dry_run:
+        logger.info(
+            "[%s] DRY_RUN: would send %s digest via %s | subject='%s' | to=%s | roles=%d | attachment=%s (%d bytes)",
+            resolved_profile.profile_id,
+            "consolidated" if consolidated_mode else "net-new",
+            provider.upper(),
+            subject,
+            ", ".join(recipients),
+            len(qualifying),
+            excel_name or "none",
+            len(resolved_bytes or b""),
+        )
+        return True
+
+    if provider == "resend":
+        from cloud_backend import send_email_via_resend
+
+        api_key = (resend_api_key if resend_api_key is not None else os.getenv("RESEND_API_KEY", "")).strip()
+        from_addr = (resend_from or os.getenv("RESEND_FROM", "")).strip() or "Job Digest Agent <onboarding@resend.dev>"
+        logger.info(
+            "[%s] Sending %s HTML digest (%d roles, attachment=%s) to %s via Resend API...",
+            resolved_profile.profile_id,
+            "consolidated" if consolidated_mode else "net-new",
+            len(qualifying),
+            excel_name or "none",
+            ", ".join(recipients),
+        )
+        send_email_via_resend(
+            api_key=api_key,
+            from_address=from_addr,
+            recipients=recipients,
+            subject=subject,
+            html_body=html_body,
+            plain_body=plain_body,
+            attachment_filename=excel_name,
+            attachment_bytes=resolved_bytes,
+            api_url=os.getenv("RESEND_API_URL", "https://api.resend.com/emails").strip(),
+        )
+        logger.info("[%s] Digest email delivered successfully via Resend.", resolved_profile.profile_id)
+        return True
+
+    app_password = re.sub(r"\s+", "", gmail_app_password or os.getenv("GMAIL_APP_PASSWORD", ""))
+    if not sender or not app_password:
+        raise ValueError("GMAIL_USER and GMAIL_APP_PASSWORD must be configured to send email via Gmail SMTP.")
+
     msg = MIMEMultipart("mixed")
     msg["Subject"] = subject
     msg["From"] = f"Job Digest Agent <{sender}>"
@@ -2285,14 +2670,14 @@ def send_newsletter_email(
     alt_part.attach(MIMEText(html_body, "html", "utf-8"))
     msg.attach(alt_part)
 
-    if attachment_path and attachment_path.exists():
+    if resolved_bytes and excel_name:
         part = MIMEBase(
             "application",
             "vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-        part.set_payload(attachment_path.read_bytes())
+        part.set_payload(resolved_bytes)
         encoders.encode_base64(part)
-        part.add_header("Content-Disposition", "attachment", filename=attachment_path.name)
+        part.add_header("Content-Disposition", "attachment", filename=excel_name)
         msg.attach(part)
 
     logger.info(
@@ -2316,20 +2701,93 @@ def send_newsletter_email(
 # ---------------------------------------------------------------------------
 
 
+def _resolve_storage_mode() -> str:
+    """Resolve storage mode ('supabase' or 'local'). Auto-enables Supabase when credentials exist."""
+    mode = os.getenv("STORAGE_MODE", "auto").strip().lower()
+    has_sb = bool(os.getenv("SUPABASE_URL", "").strip() and os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip())
+    if mode == "supabase":
+        if not has_sb:
+            raise ValueError("STORAGE_MODE=supabase requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
+        return "supabase"
+    if mode == "local":
+        return "local"
+    return "supabase" if has_sb else "local"
+
+
 def run_profile_pipeline(
     profile: SearchProfile,
     db_path: Path = DEFAULT_DB_PATH,
     output_dir: Path = DEFAULT_OUTPUT_DIR,
+    supabase_client: Any = None,
+    dry_run: bool = False,
+    recipient_override: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run scouting, deduplication, live expiry checks, Excel export, and email for one profile."""
-    logger.info("=== Running profile: %s (%s) ===", profile.profile_id, profile.profile_name)
+    owner_tag = f" | owner={profile.owner_email}" if profile.owner_email else ""
+    logger.info("=== Running profile: %s (%s%s) ===", profile.profile_id, profile.profile_name, owner_tag)
+
+    if supabase_client is not None and profile.is_cloud_profile:
+        seen_keys = supabase_client.get_seen_job_keys(profile.criteria_id)
+        scouted_jobs = scout_and_flag_jobs(profile, seen_keys=seen_keys)
+        delta_jobs, stats = filter_delta_and_persist_supabase(
+            scouted_jobs,
+            supabase_client=supabase_client,
+            profile=profile,
+            dry_run=dry_run,
+        )
+        logger.info(
+            "[%s] Delta summary (Supabase) | scouted=%d | duplicates_skipped=%d | new_high=%d | new_medium=%d | new_borderline=%d | new_low=%d",
+            profile.profile_id,
+            stats["total_scouted"],
+            stats["duplicates_skipped"],
+            stats["new_green"],
+            stats["new_orange"],
+            stats["new_grey"],
+            stats["new_red"],
+        )
+        expiry_stats = check_and_update_job_statuses_supabase(
+            profile=profile,
+            supabase_client=supabase_client,
+            dry_run=dry_run,
+        )
+        all_qualifying = supabase_client.get_qualifying_jobs(
+            criteria_id=profile.criteria_id,
+            profile_id=profile.profile_id,
+            min_match_score=profile.min_match_score,
+            include_expired=True,
+            lookback_days=0,
+        )
+        if dry_run and delta_jobs:
+            existing_keys = {j["job_key"] for j in all_qualifying}
+            all_qualifying = list(all_qualifying) + [j for j in delta_jobs if j["job_key"] not in existing_keys]
+        excel_bytes = build_profile_excel_bytes(profile=profile, jobs=all_qualifying)
+        excel_filename = profile.output_excel_filename()
+        sent = send_newsletter_email(
+            delta_jobs=delta_jobs,
+            active_locations=profile.locations,
+            profile=profile,
+            attachment_bytes=excel_bytes,
+            attachment_filename=excel_filename,
+            supabase_client=supabase_client,
+            dry_run=dry_run,
+            recipient_override=recipient_override,
+        )
+        return {
+            "profile_id": profile.profile_id,
+            "criteria_id": profile.criteria_id,
+            "user_id": profile.user_id,
+            "delta_stats": stats,
+            "expiry_stats": expiry_stats,
+            "excel_filename": excel_filename,
+            "email_sent": sent,
+        }
 
     seen_keys = get_seen_job_keys(db_path=db_path, profile_id=profile.profile_id)
     scouted_jobs = scout_and_flag_jobs(profile, seen_keys=seen_keys)
     delta_jobs, stats = filter_delta_and_persist(scouted_jobs, db_path=db_path, profile=profile)
 
     logger.info(
-        "[%s] Delta summary | scouted=%d | duplicates_skipped=%d | new_green=%d | new_orange=%d | new_grey=%d | new_red=%d",
+        "[%s] Delta summary | scouted=%d | duplicates_skipped=%d | new_high=%d | new_medium=%d | new_borderline=%d | new_low=%d",
         profile.profile_id,
         stats["total_scouted"],
         stats["duplicates_skipped"],
@@ -2348,6 +2806,8 @@ def run_profile_pipeline(
         db_path=db_path,
         profile=profile,
         attachment_path=excel_path,
+        dry_run=dry_run,
+        recipient_override=recipient_override,
     )
     return {
         "profile_id": profile.profile_id,
@@ -2363,15 +2823,52 @@ def main() -> None:
     if load_dotenv is not None:
         load_dotenv(BASE_DIR / ".env")
 
-    logger.info("Starting Multi-Profile Daily Job Digest & Excel Tracker Agent...")
-    init_db(DEFAULT_DB_PATH).close()
+    clear_scrape_cache()
+    storage_mode = _resolve_storage_mode()
+    dry_run = os.getenv("DRY_RUN", "false").strip().lower() in ("1", "true", "yes")
+    test_user_email = os.getenv("TEST_USER_EMAIL", "").strip()
+    raw_override = os.getenv("TEST_RECIPIENT_OVERRIDE", "").strip()
+    recipient_override = (
+        [addr.strip() for addr in re.split(r"[,;\s]+", raw_override) if addr.strip() and "@" in addr]
+        if raw_override
+        else None
+    )
 
-    profiles = load_search_profiles()
+    logger.info(
+        "Starting Multi-Profile Daily Job Digest Agent | storage=%s | email=%s | dry_run=%s",
+        storage_mode,
+        _resolve_email_provider(),
+        dry_run,
+    )
+
+    supabase_client: Any = None
+    if storage_mode == "supabase":
+        from cloud_backend import SupabaseClient
+
+        supabase_client = SupabaseClient(
+            url=os.getenv("SUPABASE_URL", ""),
+            service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
+        )
+        profiles = load_supabase_profiles(supabase_client, filter_user_email=test_user_email)
+    else:
+        init_db(DEFAULT_DB_PATH).close()
+        profiles = load_search_profiles()
+
+    if not profiles:
+        logger.info("No active search profiles found to run. Exiting cleanly.")
+        return
+
     failures: list[str] = []
-
     for profile in profiles:
         try:
-            run_profile_pipeline(profile, db_path=DEFAULT_DB_PATH, output_dir=DEFAULT_OUTPUT_DIR)
+            run_profile_pipeline(
+                profile,
+                db_path=DEFAULT_DB_PATH,
+                output_dir=DEFAULT_OUTPUT_DIR,
+                supabase_client=supabase_client,
+                dry_run=dry_run,
+                recipient_override=recipient_override,
+            )
         except Exception as exc:
             logger.exception("Profile '%s' failed: %s", profile.profile_id, exc)
             failures.append(f"{profile.profile_id}: {exc}")

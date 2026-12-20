@@ -714,6 +714,58 @@
     tbody.appendChild(tr);
   }
 
+  function parseRecipientSlots(recipientEmailsStr, loginEmail) {
+    const primary = (loginEmail || "").trim();
+    const rawList = (recipientEmailsStr || "")
+      .split(/[,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const extras = [];
+    const seen = new Set(primary ? [primary.toLowerCase()] : []);
+    for (const addr of rawList) {
+      const key = addr.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      extras.push(addr);
+      if (extras.length >= 2) break;
+    }
+    return {
+      r1: primary,
+      r2: extras[0] || "",
+      r3: extras[1] || "",
+    };
+  }
+
+  function buildRecipientEmailsString(loginEmail, r2, r3) {
+    const emailRe = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+    const out = [];
+    const seen = new Set();
+
+    const addIfValid = (raw, label) => {
+      const val = (raw || "").trim();
+      if (!val) return true;
+      if (!emailRe.test(val)) {
+        toast(`Please enter a valid email address for ${label}.`, "error");
+        return false;
+      }
+      const key = val.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(val);
+      }
+      return true;
+    };
+
+    const primary = (loginEmail || "").trim();
+    if (primary) {
+      seen.add(primary.toLowerCase());
+      out.push(primary);
+    }
+    if (!addIfValid(r2, "Recipient Email #2")) return null;
+    if (!addIfValid(r3, "Recipient Email #3")) return null;
+    return out.join(", ");
+  }
+
   function fillCriteriaForm(c, isNew) {
     state.isNewCriteria = isNew;
     document.getElementById("editorEmptyState").classList.add("hidden");
@@ -724,7 +776,12 @@
     document.getElementById("c_name").value = c.name || "";
     document.getElementById("c_active").checked = c.active !== false;
     updateActiveSwitchLabel();
-    document.getElementById("c_recipients").value = c.recipient_emails || state.user.email || "";
+
+    const slots = parseRecipientSlots(c.recipient_emails, state.user.email || "");
+    document.getElementById("c_recipient_1").value = slots.r1;
+    document.getElementById("c_recipient_2").value = slots.r2;
+    document.getElementById("c_recipient_3").value = slots.r3;
+
     document.getElementById("c_min_score").value = c.min_match_score ?? 80;
     document.getElementById("c_high_thr").value = c.high_relevance_threshold ?? 85;
     document.getElementById("c_target_roles").value = c.target_roles || "";
@@ -810,10 +867,17 @@
       return;
     }
 
+    const recipientEmails = buildRecipientEmailsString(
+      state.user.email,
+      document.getElementById("c_recipient_2").value,
+      document.getElementById("c_recipient_3").value
+    );
+    if (recipientEmails === null) return;
+
     const payload = {
       name: document.getElementById("c_name").value.trim(),
       active: document.getElementById("c_active").checked,
-      recipient_emails: document.getElementById("c_recipients").value.trim() || state.user.email,
+      recipient_emails: recipientEmails,
       min_match_score: minScore,
       high_relevance_threshold: highThr,
       target_roles: document.getElementById("c_target_roles").value.trim(),
