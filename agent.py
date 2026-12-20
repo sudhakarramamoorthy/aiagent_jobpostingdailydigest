@@ -59,6 +59,8 @@ HTTP_TIMEOUT_SECONDS = 20
 EXPIRY_CHECK_TIMEOUT_SECONDS = 12
 ABOUT_TO_EXPIRE_CLOSING_DAYS = 3
 ABOUT_TO_EXPIRE_AGE_DAYS = 14
+DEFAULT_PURGE_RETENTION_DAYS = 30
+MONTHLY_PURGE_DAY_IST = 1
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -821,6 +823,96 @@ def get_seen_job_keys(
         return {row[0] for row in rows}
     finally:
         conn.close()
+
+
+def purge_old_sqlite_jobs(
+    db_path: Path = DEFAULT_DB_PATH,
+    retention_days: int = DEFAULT_PURGE_RETENTION_DAYS,
+    dry_run: bool = False,
+    now_utc: datetime | None = None,
+) -> int:
+    """Purge SQLite `seen_jobs` rows older than `retention_days` days."""
+    if not db_path.exists():
+        return 0
+    ref_now = now_utc or datetime.now(timezone.utc)
+    cutoff_iso = (ref_now - timedelta(days=int(retention_days))).isoformat(timespec="seconds")
+    conn = init_db(db_path)
+    try:
+        if dry_run:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM seen_jobs WHERE created_at < ?",
+                (cutoff_iso,),
+            ).fetchone()
+            return int(row[0]) if row else 0
+
+        cursor = conn.execute(
+            "DELETE FROM seen_jobs WHERE created_at < ?",
+            (cutoff_iso,),
+        )
+        deleted = int(cursor.rowcount or 0)
+        conn.commit()
+        if deleted > 0:
+            conn.execute("VACUUM")
+        return deleted
+    finally:
+        conn.close()
+
+
+def maybe_run_monthly_purge(
+    *,
+    storage_mode: str,
+    supabase_client: Any = None,
+    db_path: Path = DEFAULT_DB_PATH,
+    now_ist: datetime | None = None,
+    retention_days: int | None = None,
+    force_purge: bool | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Automatically purge job listings older than 30 days on the 1st of every month (IST)."""
+    ref_ist = now_ist or datetime.now(IST)
+    if retention_days is None:
+        try:
+            retention_days = max(1, int(os.getenv("PURGE_RETENTION_DAYS", str(DEFAULT_PURGE_RETENTION_DAYS))))
+        except ValueError:
+            retention_days = DEFAULT_PURGE_RETENTION_DAYS
+    if force_purge is None:
+        force_purge = os.getenv("FORCE_PURGE", "false").strip().lower() in ("1", "true", "yes")
+
+    should_run = (ref_ist.day == MONTHLY_PURGE_DAY_IST) or force_purge
+    if not should_run:
+        logger.info(
+            "Monthly purge skipped (today is day %d IST; runs automatically on day %d of each month).",
+            ref_ist.day,
+            MONTHLY_PURGE_DAY_IST,
+        )
+        return {"ran": False, "purged_count": 0, "retention_days": retention_days}
+
+    ref_utc = ref_ist.astimezone(timezone.utc)
+    if storage_mode == "supabase" and supabase_client is not None:
+        count = supabase_client.purge_old_tracked_jobs(
+            retention_days=retention_days,
+            dry_run=dry_run,
+            now_utc=ref_utc,
+        )
+        target_label = "Supabase jd_tracked_jobs"
+    else:
+        count = purge_old_sqlite_jobs(
+            db_path=db_path,
+            retention_days=retention_days,
+            dry_run=dry_run,
+            now_utc=ref_utc,
+        )
+        target_label = f"SQLite {db_path.name}"
+
+    action_word = "would purge (DRY_RUN)" if dry_run else "purged"
+    logger.info(
+        "Monthly retention purge (%s): %s %d job record(s) older than %d days.",
+        target_label,
+        action_word,
+        count,
+        retention_days,
+    )
+    return {"ran": True, "purged_count": count, "retention_days": retention_days, "target": target_label}
 
 
 def _format_first_seen_label(created_raw: str) -> str:
@@ -2849,9 +2941,19 @@ def main() -> None:
             url=os.getenv("SUPABASE_URL", ""),
             service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
         )
+        maybe_run_monthly_purge(
+            storage_mode=storage_mode,
+            supabase_client=supabase_client,
+            dry_run=dry_run,
+        )
         profiles = load_supabase_profiles(supabase_client, filter_user_email=test_user_email)
     else:
         init_db(DEFAULT_DB_PATH).close()
+        maybe_run_monthly_purge(
+            storage_mode=storage_mode,
+            db_path=DEFAULT_DB_PATH,
+            dry_run=dry_run,
+        )
         profiles = load_search_profiles()
 
     if not profiles:

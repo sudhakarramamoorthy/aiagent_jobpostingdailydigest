@@ -413,6 +413,39 @@ class SupabaseClient:
         )
         return normalized
 
+    def purge_old_tracked_jobs(
+        self,
+        retention_days: int = 30,
+        dry_run: bool = False,
+        now_utc: datetime | None = None,
+    ) -> int:
+        """Delete tracked jobs in `jd_tracked_jobs` older than `retention_days` days."""
+        ref_now = now_utc or datetime.now(timezone.utc)
+        cutoff_iso = (ref_now - timedelta(days=int(retention_days))).isoformat(timespec="seconds")
+
+        if dry_run:
+            rows = self._request(
+                "GET",
+                "/rest/v1/jd_tracked_jobs",
+                params={
+                    "select": "id",
+                    "first_seen_at": f"lt.{cutoff_iso}",
+                    "limit": "5000",
+                },
+            )
+            return len(rows) if isinstance(rows, list) else 0
+
+        deleted = self._request(
+            "DELETE",
+            "/rest/v1/jd_tracked_jobs",
+            params={
+                "select": "id",
+                "first_seen_at": f"lt.{cutoff_iso}",
+            },
+            extra_headers={"Prefer": "return=representation"},
+        )
+        return len(deleted) if isinstance(deleted, list) else 0
+
 
 # ---------------------------------------------------------------------------
 # Resend Transactional Email Adapter (Free Tier: 3,000 emails / month)
