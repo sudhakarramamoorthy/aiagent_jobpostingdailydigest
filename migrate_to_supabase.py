@@ -135,13 +135,8 @@ def migrate(
             service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
         )
 
-    matched_users = supabase_client.list_user_profiles(email_filter=owner_email)
-    if not matched_users:
-        raise RuntimeError(
-            f"No user profile found in `jd_user_profiles` for '{owner_email}'. "
-            "Sign in once on the web portal first so Supabase creates your auth account & profile."
-        )
-    user_id = str(matched_users[0]["id"])
+    profile_row = supabase_client.ensure_user_profile_by_email(owner_email)
+    user_id = str(profile_row["id"])
     existing_criteria = {
         str(c.get("name") or "").strip().lower(): str(c.get("id") or "")
         for c in supabase_client.list_user_criteria_rows(user_id)

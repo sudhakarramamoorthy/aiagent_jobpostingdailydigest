@@ -128,6 +128,17 @@ CREATE TRIGGER on_auth_user_created_jd
     AFTER INSERT ON auth.users
     FOR EACH ROW EXECUTE FUNCTION public.jd_handle_new_user();
 
+-- Backfill any pre-existing auth.users rows (safe when sharing an existing Supabase project)
+INSERT INTO public.jd_user_profiles (id, email, full_name, onboarding_completed)
+SELECT
+    id,
+    COALESCE(email, ''),
+    COALESCE(raw_user_meta_data->>'full_name', raw_user_meta_data->>'name', ''),
+    FALSE
+FROM auth.users
+WHERE email IS NOT NULL
+ON CONFLICT (id) DO NOTHING;
+
 -- Enforce per-user max criteria limit (default 5 per user)
 CREATE OR REPLACE FUNCTION public.jd_enforce_criteria_quota()
 RETURNS TRIGGER

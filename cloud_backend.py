@@ -128,10 +128,13 @@ class SupabaseClient:
 
         headers = {
             "apikey": self.service_role_key,
-            "Authorization": f"Bearer {self.service_role_key}",
             "Accept": "application/json",
             "User-Agent": "JobDigestAgent/2.0",
         }
+        # Modern Supabase `sb_secret_...` keys are NOT JWTs and must ONLY be passed
+        # in the `apikey` header; legacy `service_role` JWTs (`eyJ...`) also use Bearer.
+        if not self.service_role_key.startswith("sb_secret_"):
+            headers["Authorization"] = f"Bearer {self.service_role_key}"
         data: bytes | None = None
         if payload is not None:
             headers["Content-Type"] = "application/json"
@@ -214,6 +217,55 @@ class SupabaseClient:
             payload=patch,
             extra_headers={"Prefer": "return=minimal"},
         )
+
+    def ensure_user_profile_by_email(self, email: str) -> dict[str, Any]:
+        """Find a user profile by email, checking Supabase Auth Admin API as fallback and creating if needed."""
+        cleaned = (email or "").strip().lower()
+        existing = self.list_user_profiles(email_filter=cleaned)
+        if existing:
+            return existing[0]
+
+        # Check auth.users via Supabase Admin API (handles shared projects or pre-login migration)
+        auth_user: dict[str, Any] | None = None
+        try:
+            res = self._request("GET", "/auth/v1/admin/users", params={"page": "1", "per_page": "1000"})
+            users = res.get("users", []) if isinstance(res, dict) else (res if isinstance(res, list) else [])
+            for u in users:
+                if str(u.get("email") or "").strip().lower() == cleaned:
+                    auth_user = u
+                    break
+        except Exception as exc:
+            logger.debug("Supabase Auth Admin lookup skipped: %s", exc)
+
+        if auth_user is None:
+            created = self._request(
+                "POST",
+                "/auth/v1/admin/users",
+                payload={"email": cleaned, "email_confirm": True},
+            )
+            auth_user = created.get("user", created) if isinstance(created, dict) else None
+
+        if not auth_user or not auth_user.get("id"):
+            raise RuntimeError(
+                f"Could not locate or create Supabase auth user for '{email}'. "
+                "Please sign in once on the web portal first."
+            )
+
+        uid = str(auth_user["id"])
+        profile_row = {
+            "id": uid,
+            "email": cleaned,
+            "full_name": str((auth_user.get("user_metadata") or {}).get("full_name") or ""),
+            "onboarding_completed": False,
+        }
+        self._request(
+            "POST",
+            "/rest/v1/jd_user_profiles",
+            params={"on_conflict": "id"},
+            payload=profile_row,
+            extra_headers={"Prefer": "resolution=ignore-duplicates,return=minimal"},
+        )
+        return profile_row
 
     # ------------------------------------------------------------------
     # Tracked Jobs (Deduplication, Insert, Live Expiry Status, Queries)

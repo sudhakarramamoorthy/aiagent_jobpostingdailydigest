@@ -6,6 +6,6 @@
 // (lets you test User A vs User B signup, onboarding, and isolation locally).
 window.PORTAL_CONFIG = {
   APP_NAME: "Job Digest Portal",
-  SUPABASE_URL: "",       // e.g. "https://xxxxxxxxxxxx.supabase.co"
-  SUPABASE_ANON_KEY: "",  // e.g. "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+  SUPABASE_URL: "https://uyyrtwfkdpsnkqljsjtg.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_OFbDQzUPRK3AQvGnUHx3gw_ldMgWFnj",
 };
