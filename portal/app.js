@@ -226,6 +226,7 @@
     selectedCriteriaId: null,
     isNewCriteria: false,
     trackedJobs: [],
+    allUserJobs: [],
     pendingMfaFactorId: null,
     enrollingMfaFactorId: null,
   };
@@ -382,6 +383,107 @@
     return store.jobs.filter((j) => j.user_id === state.user.id && j.criteria_id === criteriaId);
   }
 
+  async function fetchAllUserTrackedJobs() {
+    if (!state.user) return [];
+    if (IS_LIVE_SUPABASE) {
+      const { data, error } = await sb
+        .from("jd_tracked_jobs")
+        .select("*")
+        .eq("user_id", state.user.id)
+        .order("match_score", { ascending: false })
+        .order("first_seen_at", { ascending: false })
+        .limit(1000);
+      if (error) throw error;
+      return data || [];
+    }
+    const store = readDemo();
+    return store.jobs.filter((j) => j.user_id === state.user.id);
+  }
+
+  // ---------------------------------------------------------------------------
+  // First-Time Signup Email Trigger & Notification Banner
+  // ---------------------------------------------------------------------------
+  function showFirstDigestBanner(title, body) {
+    document.getElementById("firstDigestBannerTitle").textContent = title;
+    document.getElementById("firstDigestBannerBody").textContent = body;
+    document.getElementById("firstDigestBanner").classList.remove("hidden");
+  }
+
+  document.getElementById("dismissFirstDigestBannerBtn").addEventListener("click", () => {
+    document.getElementById("firstDigestBanner").classList.add("hidden");
+  });
+
+  async function triggerFirstSignupDigest(mode = "first_signup", criteriaName = "") {
+    if (!state.user) return;
+    const flagCol = mode === "first_criteria" ? "first_criteria_digest_sent" : "welcome_digest_sent";
+    const localFlagKey = `jd_first_digest_${mode}_${state.user.id}`;
+    if ((state.profile && state.profile[flagCol]) || localStorage.getItem(localFlagKey) === "1") {
+      return;
+    }
+
+    const email = state.user.email || "your email";
+    if (!IS_LIVE_SUPABASE) {
+      localStorage.setItem(localFlagKey, "1");
+      if (state.profile) state.profile[flagCol] = true;
+      const store = readDemo();
+      if (store.users[state.user.id]) {
+        store.users[state.user.id][flagCol] = true;
+        writeDemo(store);
+      }
+      if (mode === "first_criteria") {
+        showFirstDigestBanner(
+          `First Personalized Digest Triggered for "${criteriaName}"!`,
+          `Your first job digest email has been triggered and sent to ${email}. Please check your email inbox (and Spam/Promotions folder) in 2–3 minutes.`
+        );
+      } else {
+        showFirstDigestBanner(
+          "Welcome! First Digest Mail Sent — Please Check Your Email",
+          `A first-time welcome & digest email has been triggered and sent to ${email}. Please check your email inbox (and Spam/Promotions folder)!`
+        );
+      }
+      toast(`First digest email triggered to ${email} — please check your inbox!`, "success");
+      return;
+    }
+
+    try {
+      const { data: sessData } = await sb.auth.getSession();
+      const accessToken = sessData && sessData.session ? sessData.session.access_token : "";
+      if (!accessToken) return;
+
+      const resp = await fetch("/api/trigger-first-digest", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ mode, criteria_name: criteriaName }),
+      });
+      const result = await resp.json().catch(() => ({}));
+
+      if (resp.ok && result.ok) {
+        localStorage.setItem(localFlagKey, "1");
+        if (state.profile) state.profile[flagCol] = true;
+        if (mode === "first_criteria") {
+          showFirstDigestBanner(
+            `First Job Digest Sent for "${criteriaName}"!`,
+            `Your first personalized digest email has been triggered and sent to ${email}. Please check your email inbox (and Spam/Promotions folder) in 2–3 minutes.`
+          );
+        } else {
+          showFirstDigestBanner(
+            "Welcome! First Digest Mail Sent — Please Check Your Email",
+            `Your first-time welcome & starter digest email has been triggered and sent to ${email}. Please check your inbox (and Spam/Promotions folder)!`
+          );
+        }
+        toast(`First digest email triggered to ${email}. Please check your inbox!`, "success");
+      } else if (result.already_sent) {
+        localStorage.setItem(localFlagKey, "1");
+        if (state.profile) state.profile[flagCol] = true;
+      }
+    } catch (_err) {
+      // Non-blocking: never prevent a new user from configuring criteria if the endpoint is unavailable
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // View / Page Navigation
   // ---------------------------------------------------------------------------
@@ -394,9 +496,10 @@
 
   function showAppPage(pageName) {
     document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.page === pageName));
-    ["criteria", "jobs", "help", "security"].forEach((p) => {
+    ["criteria", "overview", "jobs", "help", "security"].forEach((p) => {
       document.getElementById(`page-${p}`).classList.toggle("hidden", p !== pageName);
     });
+    if (pageName === "overview") loadCriteriaOverviewPage();
     if (pageName === "jobs") loadJobsForSelectedTracker();
     if (pageName === "security") refreshSecurityPage();
   }
@@ -607,8 +710,10 @@
     renderCriteriaSidebar();
 
     // First-time user (or 0 criteria) automatically opens "How to Use — Self-Help"
+    // and triggers their first-time welcome digest email automatically
     if (!state.profile.onboarding_completed || state.criteria.length === 0) {
       showAppPage("help");
+      triggerFirstSignupDigest("first_signup");
     } else {
       showAppPage("criteria");
       selectCriteria(state.criteria[0].id);
@@ -657,6 +762,7 @@
   });
 
   document.getElementById("openHelpQuickBtn").addEventListener("click", () => showAppPage("help"));
+  document.getElementById("openOverviewQuickBtn").addEventListener("click", () => showAppPage("overview"));
 
   // ---------------------------------------------------------------------------
   // Criteria Console CRUD (Per-User Isolated)
@@ -889,6 +995,7 @@
       locations,
     };
 
+    const wasFirstCriteria = state.criteria.length === 0 && state.isNewCriteria;
     const btn = document.getElementById("saveCriteriaBtn");
     btn.disabled = true;
     try {
@@ -897,6 +1004,9 @@
       state.criteria = await fetchUserCriteria();
       selectCriteria(saved.id);
       toast(`Saved "${saved.name}" successfully!`, "success");
+      if (wasFirstCriteria) {
+        triggerFirstSignupDigest("first_criteria", saved.name);
+      }
     } catch (err) {
       toast(err.message, "error");
     } finally {
@@ -922,6 +1032,168 @@
     } catch (err) {
       toast(err.message, "error");
     }
+  });
+
+  // ---------------------------------------------------------------------------
+  // All Criteria & Live Job Listings Web View
+  // ---------------------------------------------------------------------------
+  async function loadCriteriaOverviewPage() {
+    try {
+      state.allUserJobs = await fetchAllUserTrackedJobs();
+      renderCriteriaOverviewPage();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderCriteriaOverviewPage() {
+    const container = document.getElementById("criteriaOverviewList");
+    const relFilter = document.getElementById("overviewRelevanceFilter").value;
+    const stFilter = document.getElementById("overviewStatusFilter").value;
+    const q = document.getElementById("overviewSearchInput").value.trim().toLowerCase();
+
+    const jobsByCriteria = new Map();
+    (state.allUserJobs || []).forEach((j) => {
+      if (!jobsByCriteria.has(j.criteria_id)) jobsByCriteria.set(j.criteria_id, []);
+      jobsByCriteria.get(j.criteria_id).push(j);
+    });
+
+    const totalQualifying = (state.allUserJobs || []).filter((j) => {
+      const crit = state.criteria.find((c) => c.id === j.criteria_id);
+      const cutoff = crit ? Number(crit.min_match_score || 80) : 80;
+      return Number(j.match_score || 0) > cutoff;
+    }).length;
+
+    document.getElementById("overviewSummaryText").textContent =
+      `${state.criteria.length} job criteria configured for ${state.user.email} — ${totalQualifying} qualifying job listing(s) tracked.`;
+
+    if (!state.criteria.length) {
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-body" style="text-align:center;padding:32px;">
+            <p class="muted" style="margin-bottom:12px;">You have not configured any job criteria yet.</p>
+            <button type="button" class="btn btn-primary ov-empty-create-btn">+ Create Your First Job Criteria</button>
+          </div>
+        </div>
+      `;
+      const createBtn = container.querySelector(".ov-empty-create-btn");
+      if (createBtn) {
+        createBtn.addEventListener("click", () => {
+          showAppPage("criteria");
+          openNewCriteriaForm();
+        });
+      }
+      return;
+    }
+
+    container.innerHTML = "";
+    state.criteria.forEach((c) => {
+      const locs = Array.isArray(c.locations) ? c.locations.filter((l) => l.active !== false) : [];
+      const rawJobs = (jobsByCriteria.get(c.id) || []).filter(
+        (j) => Number(j.match_score || 0) > Number(c.min_match_score || 80)
+      );
+      const filteredJobs = rawJobs.filter((j) => {
+        if (relFilter !== "ALL" && j.relevance_tier !== relFilter) return false;
+        if (stFilter === "OPEN" && j.status === "Expired") return false;
+        if (stFilter !== "ALL" && stFilter !== "OPEN" && j.status !== stFilter) return false;
+        if (q) {
+          const hay = `${c.name} ${j.title} ${j.organization} ${j.city} ${j.region} ${j.reason}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const highCnt = rawJobs.filter((j) => String(j.relevance_tier || "").toLowerCase().includes("high")).length;
+      const activeCnt = rawJobs.filter((j) => j.status === "Active").length;
+      const aboutCnt = rawJobs.filter((j) => j.status === "About to Expire").length;
+
+      const rowsHtml = filteredJobs.length
+        ? filteredJobs
+            .map((j) => {
+              const dt = String(j.first_seen_at || "").slice(0, 10);
+              const stCls = j.status === "Expired" ? "b-expired" : j.status === "About to Expire" ? "b-about" : "b-active";
+              const isHigh = String(j.relevance_tier || "").toLowerCase().includes("high");
+              const relCls = isHigh ? "b-high" : "b-medium";
+              const applyBtn = /^https?:\/\//i.test(j.apply_url || "")
+                ? `<a class="btn btn-sm ${isHigh ? "btn-success" : "btn-primary"}" href="${esc(j.apply_url)}" target="_blank" rel="noopener noreferrer">Apply &rarr;</a>`
+                : `<span class="muted">N/A</span>`;
+              return `
+                <tr>
+                  <td style="white-space:nowrap;">${esc(dt)}</td>
+                  <td><span class="badge ${stCls}">${esc(j.status)}</span></td>
+                  <td style="white-space:nowrap;"><span class="badge ${relCls}">${j.match_score}% ${esc(j.relevance_tier)}</span></td>
+                  <td><strong>${esc(j.title)}</strong><div class="muted">${esc(j.organization)}</div></td>
+                  <td>${esc(j.city)}<div class="muted">${esc(j.region)}</div></td>
+                  <td style="white-space:nowrap;">${esc(j.salary_estimate)}<div class="muted">Tax: ${esc(j.tax_rate)}</div></td>
+                  <td style="max-width:260px;">${esc(j.reason)}</td>
+                  <td>${applyBtn}</td>
+                </tr>
+              `;
+            })
+            .join("")
+        : `<tr><td colspan="8" style="text-align:center;color:#64748b;padding:22px;">No qualifying jobs match this filter yet for <strong>${esc(c.name)}</strong>. Daily automated scouting populates this list automatically.</td></tr>`;
+
+      const card = document.createElement("div");
+      card.className = "overview-card";
+      card.innerHTML = `
+        <div class="overview-head">
+          <div class="row-between">
+            <div>
+              <div class="row-gap">
+                <h3 style="margin:0;font-size:16.5px;font-weight:800;">${esc(c.name)}</h3>
+                <span class="badge ${c.active ? "b-active" : "b-paused"}">${c.active ? "ACTIVE" : "PAUSED"}</span>
+                <span class="badge b-blue">&gt;${c.min_match_score}% Match</span>
+              </div>
+              <div class="muted" style="margin-top:4px;">
+                <strong>Roles:</strong> ${esc(c.target_roles || "Not specified")}
+              </div>
+            </div>
+            <div class="row-gap">
+              <span class="badge b-high">${highCnt} High Relevance</span>
+              <span class="badge b-active">${activeCnt} Active</span>
+              ${aboutCnt ? `<span class="badge b-about">${aboutCnt} About to Expire</span>` : ""}
+              <button type="button" class="btn btn-sm ov-edit-btn">Edit Criteria</button>
+            </div>
+          </div>
+          <div class="overview-meta">
+            <span class="overview-chip">&#9993; ${esc(c.recipient_emails || state.user.email)}</span>
+            <span class="overview-chip">&#128205; ${locs.length} active hub${locs.length !== 1 ? "s" : ""}: ${esc(locs.slice(0, 6).map((l) => l.city).join(", "))}${locs.length > 6 ? ` +${locs.length - 6} more` : ""}</span>
+          </div>
+        </div>
+        <div class="overview-jobs-wrap">
+          <div class="table-wrap" style="border:none;border-radius:0;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date Added</th>
+                  <th>Status</th>
+                  <th>Relevance</th>
+                  <th>Role &amp; Organization</th>
+                  <th>Location</th>
+                  <th>Comp &amp; Tax</th>
+                  <th>Fit Summary</th>
+                  <th>Apply</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+      card.querySelector(".ov-edit-btn").addEventListener("click", () => {
+        showAppPage("criteria");
+        selectCriteria(c.id);
+      });
+      container.appendChild(card);
+    });
+  }
+
+  document.getElementById("overviewRelevanceFilter").addEventListener("change", renderCriteriaOverviewPage);
+  document.getElementById("overviewStatusFilter").addEventListener("change", renderCriteriaOverviewPage);
+  document.getElementById("overviewSearchInput").addEventListener("input", renderCriteriaOverviewPage);
+  document.getElementById("refreshOverviewBtn").addEventListener("click", () => {
+    loadCriteriaOverviewPage();
+    toast("Refreshed criteria & job listings.", "info");
   });
 
   // ---------------------------------------------------------------------------

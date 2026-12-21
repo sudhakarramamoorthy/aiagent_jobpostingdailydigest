@@ -29,6 +29,7 @@
 
     <nav class="nav-links">
       <button class="nav-btn active" data-page="criteria">My Job Criteria</button>
+      <button class="nav-btn" data-page="overview">Criteria &amp; Jobs View</button>
       <button class="nav-btn" data-page="jobs">Job Tracker</button>
       <button class="nav-btn" data-page="help">How to Use (Self-Help)</button>
       <button class="nav-btn" data-page="security">Account &amp; 2FA</button>
@@ -178,6 +179,17 @@
   <!-- AUTHENTICATED WORKSPACE PAGES                                         -->
   <!-- ===================================================================== -->
   <main id="appMain" class="container hidden">
+    <!-- FIRST-TIME SIGNUP DIGEST CONFIRMATION BANNER -->
+    <div id="firstDigestBanner" class="first-digest-banner hidden" role="status">
+      <div>
+        <h3 id="firstDigestBannerTitle">&#128231; Welcome! Your first digest email has been triggered</h3>
+        <p id="firstDigestBannerBody">
+          Please check your email inbox (and Spam/Promotions folder) — your first digest mail has been sent.
+        </p>
+      </div>
+      <button id="dismissFirstDigestBannerBtn" type="button" class="btn btn-sm" style="background:#ffffff;color:#166534;border-color:#86efac;">Dismiss</button>
+    </div>
+
     <!-- PAGE 1: HOW TO USE — SELF-HELP ONBOARDING GUIDE -->
     <section id="page-help" class="hidden">
       <div class="guide-hero">
@@ -238,6 +250,7 @@
           <div id="criteriaQuotaText" class="muted">Loading your criteria...</div>
         </div>
         <div class="row-gap">
+          <button id="openOverviewQuickBtn" class="btn btn-sm">&#128203; Criteria &amp; Jobs Web View</button>
           <button id="openHelpQuickBtn" class="btn btn-sm">&#10067; Self-Help Guide</button>
           <button id="newCriteriaBtn" class="btn btn-primary">+ New Job Criteria</button>
         </div>
@@ -368,6 +381,34 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- PAGE 2B: ALL CRITERIA & LIVE JOB LISTINGS WEB VIEW -->
+    <section id="page-overview" class="hidden">
+      <div class="row-between" style="margin-bottom:14px;">
+        <div>
+          <h2 style="margin:0;font-size:20px;font-weight:800;">Job Criteria &amp; Live Job Listings</h2>
+          <div id="overviewSummaryText" class="muted">Loading all your job criteria and matched listings...</div>
+        </div>
+        <div class="row-gap">
+          <select id="overviewRelevanceFilter" style="width:180px;">
+            <option value="ALL">All Relevance Tiers</option>
+            <option value="High Relevance">High Relevance Only</option>
+            <option value="Medium Relevance">Medium Relevance Only</option>
+          </select>
+          <select id="overviewStatusFilter" style="width:165px;">
+            <option value="OPEN">Open Roles Only</option>
+            <option value="ALL">All Statuses</option>
+            <option value="Active">Active Only</option>
+            <option value="About to Expire">About to Expire</option>
+            <option value="Expired">Expired</option>
+          </select>
+          <input type="text" id="overviewSearchInput" placeholder="Filter jobs or criteria..." style="width:210px;" />
+          <button id="refreshOverviewBtn" type="button" class="btn btn-primary btn-sm">&#128260; Refresh</button>
+        </div>
+      </div>
+
+      <div id="criteriaOverviewList"></div>
     </section>
 
     <!-- PAGE 3: LIVE JOB TRACKER (PER-USER ISOLATED) -->

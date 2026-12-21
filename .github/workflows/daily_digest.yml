@@ -1,9 +1,20 @@
 name: Daily Executive IT Leadership Job Digest
 
 on:
-  # Triggered reliably every day at 10:00 AM IST via cron-job.org -> GitHub workflow_dispatch API
-  # (and available for on-demand manual runs in the GitHub Actions UI).
+  # Triggered reliably every day at 10:00 AM IST via cron-job.org -> GitHub workflow_dispatch API,
+  # automatically on first-time portal signup via Cloudflare Worker, or manually in GitHub Actions UI.
   workflow_dispatch:
+    inputs:
+      target_user_email:
+        description: "Optional: run only for a single user email (leave blank for all active users)"
+        required: false
+        default: ""
+        type: string
+      trigger_reason:
+        description: "Trigger reason (scheduled | first_signup | first_criteria)"
+        required: false
+        default: "scheduled"
+        type: string
 
 permissions:
   contents: write
@@ -42,6 +53,8 @@ jobs:
           CONFIG_EXCEL_URLS: ${{ secrets.CONFIG_EXCEL_URLS }}
           CONFIG_EXCEL_URL: ${{ secrets.CONFIG_EXCEL_URL }}
           LOCATIONS_SHEET_URL: ${{ secrets.LOCATIONS_SHEET_URL }}
+          TARGET_USER_EMAIL: ${{ inputs.target_user_email }}
+          TRIGGER_REASON: ${{ inputs.trigger_reason }}
         run: python agent.py
 
       - name: Commit and push updated local DB and Excel trackers (local mode only)

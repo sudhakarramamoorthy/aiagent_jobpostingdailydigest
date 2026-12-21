@@ -264,19 +264,37 @@ class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
         self.assertEqual(missing, [], f"Missing DOM IDs in portal/index.html: {missing}")
 
         # Verify 3-slot recipient inputs (#1 disabled/readonly default, #2/#3 optional)
-        self.assertIn('id="c_recipient_1"', index_html)
-        self.assertIn('id="c_recipient_2"', index_html)
-        self.assertIn('id="c_recipient_3"', index_html)
+        # plus Criteria & Jobs Web View and First-Signup Digest Notification Banner
+        for expected_id in (
+            "c_recipient_1",
+            "c_recipient_2",
+            "c_recipient_3",
+            "page-overview",
+            "criteriaOverviewList",
+            "firstDigestBanner",
+        ):
+            self.assertIn(f'id="{expected_id}"', index_html)
 
-        # Ensure NO secret key ever leaks into public frontend files
-        for fname, text in [("index.html", index_html), ("app.js", app_js), ("config.js", config_js)]:
+        worker_js = (ROOT_DIR / "worker.js").read_text(encoding="utf-8")
+        self.assertIn("/api/trigger-first-digest", worker_js)
+
+        # Ensure NO secret key ever leaks into public frontend or wrangler files
+        for fname, text in [
+            ("index.html", index_html),
+            ("app.js", app_js),
+            ("config.js", config_js),
+            ("worker.js", worker_js),
+            ("wrangler.jsonc", (ROOT_DIR / "wrangler.jsonc").read_text(encoding="utf-8")),
+        ]:
             self.assertNotIn("sb_secret_", text, f"Secret Supabase key found in public {fname}!")
             self.assertNotIn("GOCSPX-", text, f"Google OAuth client secret found in public {fname}!")
+            self.assertNotIn("github_pat_", text, f"GitHub PAT found in public {fname}!")
 
         # Security headers & Cloudflare Workers asset directory
         self.assertIn("Content-Security-Policy:", headers_txt)
         self.assertIn("X-Frame-Options: DENY", headers_txt)
         self.assertEqual(manifest.get("display"), "standalone")
+        self.assertEqual(wrangler.get("main"), "worker.js")
         self.assertEqual(wrangler.get("assets", {}).get("directory"), "./portal")
 
     def test_supabase_rls_schema_completeness(self) -> None:
@@ -498,6 +516,35 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
     def test_idempotent_migration_dry_run_on_local_config(self) -> None:
         dry = migrate_to_supabase.migrate(owner_email="usera@gmail.com", dry_run=True)
         self.assertGreaterEqual(dry["profiles_found"], 1)
+
+    def test_welcome_first_digest_email_delivery_and_dry_run(self) -> None:
+        env_patch = {
+            "RESEND_API_KEY": "re_ci_test_key",
+            "RESEND_API_URL": f"{self.base_url}/resend/emails",
+            "RESEND_FROM": "Job Digest Agent <onboarding@resend.dev>",
+            "EMAIL_PROVIDER": "resend",
+        }
+        with patch.dict(os.environ, env_patch, clear=False):
+            ok_dry = agent.send_welcome_first_digest_email(
+                user_email="newuser@outlook.com",
+                full_name="New User",
+                dry_run=True,
+            )
+            self.assertTrue(ok_dry)
+            self.assertEqual(len(self.state.resend_emails), 0)
+
+            ok_live = agent.send_welcome_first_digest_email(
+                user_email="newuser@outlook.com",
+                full_name="New User",
+                dry_run=False,
+            )
+            self.assertTrue(ok_live)
+            self.assertEqual(len(self.state.resend_emails), 1)
+            welcome = self.state.resend_emails[0]
+            self.assertEqual(welcome["to"], ["newuser@outlook.com"])
+            self.assertIn("Welcome to Job Digest Portal", welcome["subject"])
+            self.assertIn("Criteria &amp; Jobs View", welcome["html"])
+            self.assertIn("High Relevance", welcome["html"])
 
 
 if __name__ == "__main__":

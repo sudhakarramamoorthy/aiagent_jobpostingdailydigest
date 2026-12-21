@@ -1,7 +1,15 @@
 {
   "name": "dailyjobposting",
+  "main": "worker.js",
   "compatibility_date": "2026-12-20",
   "assets": {
-    "directory": "./portal"
+    "directory": "./portal",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "SUPABASE_URL": "https://uyyrtwfkdpsnkqljsjtg.supabase.co",
+    "SUPABASE_ANON_KEY": "sb_publishable_OFbDQzUPRK3AQvGnUHx3gw_ldMgWFnj",
+    "GITHUB_REPO": "sudhakarramamoorthy/aiagent_jobpostingdailydigest",
+    "GITHUB_WORKFLOW_FILE": "daily_digest.yml"
   }
 }

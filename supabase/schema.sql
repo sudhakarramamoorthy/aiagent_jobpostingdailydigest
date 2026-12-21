@@ -16,10 +16,18 @@ CREATE TABLE IF NOT EXISTS public.jd_user_profiles (
     email TEXT NOT NULL,
     full_name TEXT NOT NULL DEFAULT '',
     onboarding_completed BOOLEAN NOT NULL DEFAULT FALSE,
+    welcome_digest_sent BOOLEAN NOT NULL DEFAULT FALSE,
+    first_criteria_digest_sent BOOLEAN NOT NULL DEFAULT FALSE,
     max_criteria_limit INTEGER NOT NULL DEFAULT 5 CHECK (max_criteria_limit BETWEEN 1 AND 50),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Safe incremental columns for already-provisioned databases
+ALTER TABLE public.jd_user_profiles
+    ADD COLUMN IF NOT EXISTS welcome_digest_sent BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.jd_user_profiles
+    ADD COLUMN IF NOT EXISTS first_criteria_digest_sent BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- -----------------------------------------------------------------------------
 -- 2. Per-User Job Search Criteria (User A sees only A's; User B sees only B's)

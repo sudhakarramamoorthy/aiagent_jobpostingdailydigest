@@ -2788,6 +2788,174 @@ def send_newsletter_email(
     return True
 
 
+def build_welcome_first_digest_html(
+    user_email: str,
+    full_name: str = "",
+    portal_url: str = "https://dailyjobposting.sudhakar-ramamoorthy.workers.dev",
+) -> str:
+    """Render an executive Welcome & First Digest email for newly registered portal users."""
+    safe_name = html.escape(full_name.strip() or user_email.split("@")[0])
+    safe_email = html.escape(user_email)
+    safe_url = html.escape(portal_url, quote=True)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Welcome to Job Digest Portal — Your First Digest Is Ready</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f1f5f9;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:640px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(15,23,42,0.08);">
+          <tr>
+            <td style="background-color:#0f172a;padding:26px 24px;color:#ffffff;">
+              <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#93c5fd;margin-bottom:6px;">
+                Welcome &bull; First Digest Activation
+              </div>
+              <h1 style="margin:0 0 8px 0;font-size:21px;font-weight:700;color:#ffffff;">
+                Welcome to Job Digest Portal, {safe_name}!
+              </h1>
+              <div style="font-size:13px;color:#cbd5e1;">
+                Your automated daily job scouting email channel (<strong>{safe_email}</strong>) is active and verified.
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px;">
+              <p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;color:#334155;">
+                Thank you for registering! This is your first welcome digest confirming that automated job briefings will arrive reliably in your inbox.
+              </p>
+
+              <div style="padding:14px 16px;background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #2563eb;border-radius:8px;margin-bottom:18px;">
+                <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-bottom:6px;">How Your Automated Digests Work</div>
+                <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.6;color:#334155;">
+                  <li>Create up to <strong>5 independent job criteria</strong> in your private workspace (with up to 3 recipient emails per criteria).</li>
+                  <li>Every morning, our AI agent scouts live portals, scores roles into <strong style="color:#166534;">High Relevance</strong> and <strong style="color:#9a3412;">Medium Relevance</strong>, and suppresses <strong style="color:#991b1b;">Low Relevance</strong> noise.</li>
+                  <li>Save your <strong>first job criteria</strong> in the portal and your first personalized role digest + Excel tracker will trigger automatically!</li>
+                  <li>You can also view all your criteria and live matching jobs anytime in the <strong>Criteria &amp; Jobs View</strong> web page.</li>
+                </ul>
+              </div>
+
+              <div style="text-align:center;margin:20px 0 8px 0;">
+                <a href="{safe_url}" target="_blank" rel="noopener noreferrer"
+                   style="display:inline-block;background-color:#16a34a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:11px 22px;border-radius:8px;">
+                  Open Portal &amp; Configure Your First Criteria &rarr;
+                </a>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 24px;font-size:12px;color:#64748b;">
+              Job Digest Portal &bull; Multi-Tenant Automated Career Intelligence
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+
+
+def build_welcome_first_digest_plaintext(
+    user_email: str,
+    full_name: str = "",
+    portal_url: str = "https://dailyjobposting.sudhakar-ramamoorthy.workers.dev",
+) -> str:
+    """Plain-text fallback for the Welcome & First Digest email."""
+    name = full_name.strip() or user_email.split("@")[0]
+    return "\n".join(
+        [
+            f"Welcome to Job Digest Portal, {name}!",
+            "",
+            f"Your automated job digest email ({user_email}) is now active and verified.",
+            "",
+            "Next Steps:",
+            "1. Open the portal and pick a quick-start template or create your first job criteria.",
+            "2. As soon as you save your first criteria, your first personalized job digest + Excel tracker will trigger automatically.",
+            "3. Browse all your criteria and live matching jobs anytime inside the 'Criteria & Jobs View' tab.",
+            "",
+            f"Portal URL: {portal_url}",
+        ]
+    )
+
+
+def send_welcome_first_digest_email(
+    user_email: str,
+    full_name: str = "",
+    *,
+    portal_url: str | None = None,
+    gmail_user: str | None = None,
+    gmail_app_password: str | None = None,
+    resend_api_key: str | None = None,
+    resend_from: str | None = None,
+    email_provider: str | None = None,
+    dry_run: bool = False,
+    recipient_override: list[str] | None = None,
+) -> bool:
+    """Send the first-time welcome digest email to a newly registered user."""
+    resolved_portal = (
+        portal_url
+        or os.getenv("PORTAL_PUBLIC_URL", "https://dailyjobposting.sudhakar-ramamoorthy.workers.dev")
+    ).strip()
+    recipients = list(recipient_override) if recipient_override else [user_email.strip()]
+    if not recipients or not recipients[0]:
+        return False
+
+    subject = "Welcome to Job Digest Portal — First Digest Activated"
+    html_body = build_welcome_first_digest_html(user_email, full_name=full_name, portal_url=resolved_portal)
+    plain_body = build_welcome_first_digest_plaintext(user_email, full_name=full_name, portal_url=resolved_portal)
+    provider = _resolve_email_provider(email_provider=email_provider, resend_api_key=resend_api_key)
+
+    if dry_run:
+        logger.info(
+            "DRY_RUN: would send first-signup welcome digest via %s | subject='%s' | to=%s",
+            provider.upper(),
+            subject,
+            ", ".join(recipients),
+        )
+        return True
+
+    if provider == "resend":
+        from cloud_backend import send_email_via_resend
+
+        api_key = (resend_api_key if resend_api_key is not None else os.getenv("RESEND_API_KEY", "")).strip()
+        from_addr = (resend_from or os.getenv("RESEND_FROM", "")).strip() or "Job Digest Agent <onboarding@resend.dev>"
+        send_email_via_resend(
+            api_key=api_key,
+            from_address=from_addr,
+            recipients=recipients,
+            subject=subject,
+            html_body=html_body,
+            plain_body=plain_body,
+            api_url=os.getenv("RESEND_API_URL", "https://api.resend.com/emails").strip(),
+        )
+        logger.info("First-signup welcome digest delivered via Resend to %s.", ", ".join(recipients))
+        return True
+
+    sender = (gmail_user or os.getenv("GMAIL_USER", "")).strip()
+    app_password = re.sub(r"\s+", "", gmail_app_password or os.getenv("GMAIL_APP_PASSWORD", ""))
+    if not sender or not app_password:
+        raise ValueError("GMAIL_USER and GMAIL_APP_PASSWORD must be configured to send welcome digest via Gmail SMTP.")
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = f"Job Digest Agent <{sender}>"
+    msg["To"] = ", ".join(recipients)
+    msg.attach(MIMEText(plain_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+        server.login(sender, app_password)
+        server.sendmail(sender, recipients, msg.as_string())
+
+    logger.info("First-signup welcome digest delivered via Gmail SMTP to %s.", ", ".join(recipients))
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Per-Profile Pipeline & Main Entrypoint
 # ---------------------------------------------------------------------------
@@ -2918,7 +3086,8 @@ def main() -> None:
     clear_scrape_cache()
     storage_mode = _resolve_storage_mode()
     dry_run = os.getenv("DRY_RUN", "false").strip().lower() in ("1", "true", "yes")
-    test_user_email = os.getenv("TEST_USER_EMAIL", "").strip()
+    trigger_reason = (os.getenv("TRIGGER_REASON", "scheduled") or "scheduled").strip().lower()
+    target_user_email = (os.getenv("TARGET_USER_EMAIL", "") or os.getenv("TEST_USER_EMAIL", "")).strip()
     raw_override = os.getenv("TEST_RECIPIENT_OVERRIDE", "").strip()
     recipient_override = (
         [addr.strip() for addr in re.split(r"[,;\s]+", raw_override) if addr.strip() and "@" in addr]
@@ -2927,9 +3096,10 @@ def main() -> None:
     )
 
     logger.info(
-        "Starting Multi-Profile Daily Job Digest Agent | storage=%s | email=%s | dry_run=%s",
+        "Starting Multi-Profile Daily Job Digest Agent | storage=%s | email=%s | trigger=%s | dry_run=%s",
         storage_mode,
         _resolve_email_provider(),
+        trigger_reason,
         dry_run,
     )
 
@@ -2941,12 +3111,25 @@ def main() -> None:
             url=os.getenv("SUPABASE_URL", ""),
             service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", ""),
         )
-        maybe_run_monthly_purge(
-            storage_mode=storage_mode,
-            supabase_client=supabase_client,
-            dry_run=dry_run,
-        )
-        profiles = load_supabase_profiles(supabase_client, filter_user_email=test_user_email)
+        # Only run monthly retention purge on scheduled (or explicitly forced) runs, not single-user signup pings
+        if trigger_reason == "scheduled" or os.getenv("FORCE_PURGE", "false").strip().lower() in ("1", "true", "yes"):
+            maybe_run_monthly_purge(
+                storage_mode=storage_mode,
+                supabase_client=supabase_client,
+                dry_run=dry_run,
+            )
+        profiles = load_supabase_profiles(supabase_client, filter_user_email=target_user_email)
+
+        if trigger_reason == "first_signup" and target_user_email and not profiles:
+            user_rows = supabase_client.list_user_profiles(email_filter=target_user_email)
+            full_name = str(user_rows[0].get("full_name") or "") if user_rows else ""
+            send_welcome_first_digest_email(
+                user_email=target_user_email,
+                full_name=full_name,
+                dry_run=dry_run,
+                recipient_override=recipient_override,
+            )
+            return
     else:
         init_db(DEFAULT_DB_PATH).close()
         maybe_run_monthly_purge(

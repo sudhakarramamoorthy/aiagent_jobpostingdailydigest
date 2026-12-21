@@ -35,10 +35,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Validate Frontend JavaScript Syntax
+      - name: Validate Frontend & Worker JavaScript Syntax
         run: |
           node --check portal/config.js
           node --check portal/app.js
+          node --check worker.js
 
       - name: Run Offline Multi-Tenant E2E, Purge & Security Test Suite
         run: python -m unittest discover -s tests -v
