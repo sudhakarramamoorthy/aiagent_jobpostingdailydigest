@@ -921,7 +921,7 @@
     tbody.innerHTML = "";
     const locs = Array.isArray(c.locations) && c.locations.length
       ? c.locations
-      : [{ region: "India", city: "Bengaluru", active: true }];
+      : [{ region: "Remote", city: "Global / Remote", active: true }];
     locs.forEach((l) => addLocationRow(l.region, l.city, l.active !== false));
   }
 
@@ -949,6 +949,12 @@
       return;
     }
     state.selectedCriteriaId = null;
+    const defaultLocations = Array.isArray(prefill.locations) && prefill.locations.length
+      ? prefill.locations.map((l) => ({ ...l }))
+      : [{ region: "Remote", city: "Global / Remote", active: true }];
+    if (!defaultLocations.some((l) => String(l.region || "").trim().toLowerCase() === "remote")) {
+      defaultLocations.push({ region: "Remote", city: "Global / Remote", active: true });
+    }
     fillCriteriaForm(
       {
         name: prefill.name || `Job Search Criteria #${state.criteria.length + 1}`,
@@ -962,7 +968,7 @@
         negative_filters: prefill.negative_filters || "",
         search_keywords: prefill.search_keywords || "",
         comp_format: prefill.comp_format || "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)",
-        locations: prefill.locations || [{ region: "India", city: "Bengaluru", active: true }],
+        locations: defaultLocations,
       },
       true
     );
@@ -981,7 +987,7 @@
       if (region && city) locations.push({ region, city, active });
     });
     if (!locations.length) {
-      toast("Add at least one target location.", "error");
+      toast("Add at least one preferred job location.", "error");
       return;
     }
 
