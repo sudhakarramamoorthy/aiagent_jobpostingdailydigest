@@ -274,8 +274,8 @@ class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
             "liveJobsTableBody",
             "runLiveSearchBtn",
             "mailLiveSearchBtn",
-            "page-overview",
-            "criteriaOverviewList",
+            "page-jobs",
+            "trackerCardsContainer",
             "firstDigestBanner",
         ):
             self.assertIn(f'id="{expected_id}"', index_html)
@@ -550,7 +550,7 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
             welcome = self.state.resend_emails[0]
             self.assertEqual(welcome["to"], ["newuser@outlook.com"])
             self.assertIn("Welcome to Job Digest Portal", welcome["subject"])
-            self.assertIn("Criteria &amp; Jobs View", welcome["html"])
+            self.assertIn("Saved Jobs &amp; Tracker", welcome["html"])
             self.assertIn("High Relevance", welcome["html"])
 
     def test_mail_live_search_results_email_with_excel_attachment(self) -> None:

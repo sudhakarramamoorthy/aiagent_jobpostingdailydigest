@@ -2834,7 +2834,7 @@ def build_welcome_first_digest_html(
                   <li>Create up to <strong>5 independent job criteria</strong> in your private workspace (with up to 3 recipient emails per criteria).</li>
                   <li>Every morning, our AI agent scouts live portals, scores roles into <strong style="color:#166534;">High Relevance</strong> and <strong style="color:#9a3412;">Medium Relevance</strong>, and suppresses <strong style="color:#991b1b;">Low Relevance</strong> noise.</li>
                   <li>Save your <strong>first job criteria</strong> in the portal and your first personalized role digest + Excel tracker will trigger automatically!</li>
-                  <li>You can also view all your criteria and live matching jobs anytime in the <strong>Criteria &amp; Jobs View</strong> web page.</li>
+                  <li>You can also view all your criteria and saved matching jobs anytime in the <strong>Saved Jobs &amp; Tracker</strong> tab, or search live in <strong>View Current Job Postings</strong>.</li>
                 </ul>
               </div>
 
@@ -2876,7 +2876,7 @@ def build_welcome_first_digest_plaintext(
             "Next Steps:",
             "1. Open the portal and pick a quick-start template or create your first job criteria.",
             "2. As soon as you save your first criteria, your first personalized job digest + Excel tracker will trigger automatically.",
-            "3. Browse all your criteria and live matching jobs anytime inside the 'Criteria & Jobs View' tab.",
+            "3. Browse all your criteria and saved jobs anytime inside 'Saved Jobs & Tracker', or search live in 'View Current Job Postings'.",
             "",
             f"Portal URL: {portal_url}",
         ]
