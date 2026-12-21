@@ -227,6 +227,9 @@
     isNewCriteria: false,
     trackedJobs: [],
     allUserJobs: [],
+    liveResults: [],
+    liveMeta: null,
+    liveSearching: false,
     pendingMfaFactorId: null,
     enrollingMfaFactorId: null,
   };
@@ -496,9 +499,10 @@
 
   function showAppPage(pageName) {
     document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.page === pageName));
-    ["criteria", "overview", "jobs", "help", "security"].forEach((p) => {
+    ["criteria", "live", "overview", "jobs", "help", "security"].forEach((p) => {
       document.getElementById(`page-${p}`).classList.toggle("hidden", p !== pageName);
     });
+    if (pageName === "live") initLiveSearchPage(true);
     if (pageName === "overview") loadCriteriaOverviewPage();
     if (pageName === "jobs") loadJobsForSelectedTracker();
     if (pageName === "security") refreshSecurityPage();
@@ -763,6 +767,15 @@
 
   document.getElementById("openHelpQuickBtn").addEventListener("click", () => showAppPage("help"));
   document.getElementById("openOverviewQuickBtn").addEventListener("click", () => showAppPage("overview"));
+  document.getElementById("openLiveQuickBtn").addEventListener("click", () => {
+    const cid = state.selectedCriteriaId || (state.criteria[0] && state.criteria[0].id) || "";
+    showAppPage("live");
+    if (cid) {
+      document.getElementById("liveCriteriaSelect").value = cid;
+      populateLiveHubSelector(cid);
+      runLiveJobSearch();
+    }
+  });
 
   // ---------------------------------------------------------------------------
   // Criteria Console CRUD (Per-User Isolated)
@@ -1152,6 +1165,7 @@
               <span class="badge b-high">${highCnt} High Relevance</span>
               <span class="badge b-active">${activeCnt} Active</span>
               ${aboutCnt ? `<span class="badge b-about">${aboutCnt} About to Expire</span>` : ""}
+              <button type="button" class="btn btn-success btn-sm ov-live-btn">&#128269; Live Postings</button>
               <button type="button" class="btn btn-sm ov-edit-btn">Edit Criteria</button>
             </div>
           </div>
@@ -1184,9 +1198,261 @@
         showAppPage("criteria");
         selectCriteria(c.id);
       });
+      card.querySelector(".ov-live-btn").addEventListener("click", () => {
+        showAppPage("live");
+        document.getElementById("liveCriteriaSelect").value = c.id;
+        populateLiveHubSelector(c.id);
+        runLiveJobSearch();
+      });
       container.appendChild(card);
     });
   }
+
+  // ---------------------------------------------------------------------------
+  // Live "View Current Job Postings" Real-Time Search Page
+  // ---------------------------------------------------------------------------
+  function populateLiveHubSelector(criteriaId) {
+    const hubSel = document.getElementById("liveHubSelect");
+    const crit = state.criteria.find((c) => c.id === criteriaId);
+    const activeHubs = crit && Array.isArray(crit.locations)
+      ? crit.locations.filter((l) => l && l.active !== false && l.region && l.city)
+      : [];
+
+    hubSel.innerHTML = `<option value="ALL">All Active Hubs (Top ${Math.min(6, activeHubs.length || 6)})</option>`;
+    activeHubs.forEach((loc) => {
+      const opt = document.createElement("option");
+      opt.value = `${loc.city}, ${loc.region}`;
+      opt.textContent = `${loc.city} (${loc.region})`;
+      hubSel.appendChild(opt);
+    });
+  }
+
+  function initLiveSearchPage(autoRun = false) {
+    const sel = document.getElementById("liveCriteriaSelect");
+    const prevVal = sel.value;
+    sel.innerHTML = "";
+
+    if (!state.criteria.length) {
+      document.getElementById("liveHubSelect").innerHTML = `<option value="ALL">No criteria configured</option>`;
+      document.getElementById("liveJobsTableBody").innerHTML =
+        `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:28px;">Create a Job Criteria first to search live current job postings.</td></tr>`;
+      return;
+    }
+
+    state.criteria.forEach((c) => {
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = `${c.name}${c.active ? "" : " (Paused)"}`;
+      sel.appendChild(opt);
+    });
+
+    const chosen =
+      (prevVal && state.criteria.some((c) => c.id === prevVal) && prevVal) ||
+      (state.selectedCriteriaId && state.criteria.some((c) => c.id === state.selectedCriteriaId) && state.selectedCriteriaId) ||
+      state.criteria[0].id;
+    sel.value = chosen;
+    populateLiveHubSelector(chosen);
+
+    if (autoRun && !state.liveResults.length && !state.liveSearching) {
+      runLiveJobSearch();
+    } else {
+      renderLiveSearchResults();
+    }
+  }
+
+  function renderLiveSearchResults() {
+    const all = state.liveResults || [];
+    const meta = state.liveMeta;
+    const relFilter = document.getElementById("liveRelevanceFilter").value;
+    const q = document.getElementById("liveResultSearchInput").value.trim().toLowerCase();
+    const hideExcl = document.getElementById("liveHideExcluded").checked;
+
+    const visibleBase = all.filter((j) => !(hideExcl && j.is_excluded));
+    document.getElementById("liveKpiTotal").textContent = visibleBase.length;
+    document.getElementById("liveKpiHigh").textContent = visibleBase.filter((j) => j.relevance_tier === "High Relevance").length;
+    document.getElementById("liveKpiMedium").textContent = visibleBase.filter((j) => j.relevance_tier === "Medium Relevance").length;
+    document.getElementById("liveKpiHubs").textContent = meta && Array.isArray(meta.hubs_searched) ? meta.hubs_searched.length : 0;
+
+    const quickBox = document.getElementById("liveQuickLinks");
+    if (meta && Array.isArray(meta.quick_portal_links) && meta.quick_portal_links.length) {
+      quickBox.innerHTML = meta.quick_portal_links
+        .map(
+          (lnk) =>
+            `<a class="btn btn-sm" href="${esc(lnk.url)}" target="_blank" rel="noopener noreferrer">${esc(lnk.label)} &nearr;</a>`
+        )
+        .join("");
+    } else {
+      quickBox.innerHTML = "";
+    }
+
+    const rateBox = document.getElementById("liveRateLimitNotice");
+    if (meta && meta.rate_limited_queries > 0 && visibleBase.length === 0) {
+      document.getElementById("liveRateLimitText").textContent =
+        "LinkedIn temporarily rate-limited live guest fetches from this cloud edge node. Use the direct portal links above to browse live postings immediately, or try selecting a single city hub and clicking Search Live Postings again.";
+      rateBox.classList.remove("hidden");
+    } else {
+      rateBox.classList.add("hidden");
+    }
+
+    const filtered = visibleBase.filter((j) => {
+      if (relFilter !== "ALL" && j.relevance_tier !== relFilter) return false;
+      if (q) {
+        const hay = `${j.title} ${j.organization} ${j.location_detail} ${j.city} ${j.region} ${j.match_note}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const tbody = document.getElementById("liveJobsTableBody");
+    if (state.liveSearching) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#1e40af;font-weight:600;padding:30px;">&#128269; Scouting live current job postings across your active hubs...</td></tr>`;
+      return;
+    }
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:28px;">No live postings match the current filter. Try switching to <strong>Last 30 Days</strong>, selecting another city hub, or using the direct portal buttons above.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
+      .map((j) => {
+        const isHigh = j.relevance_tier === "High Relevance";
+        const isMed = j.relevance_tier === "Medium Relevance";
+        const isLow = j.relevance_tier === "Low Relevance";
+        const relCls = isHigh ? "b-high" : isMed ? "b-medium" : isLow ? "b-low" : "b-blue";
+        const btnCls = isHigh ? "btn-success" : "btn-primary";
+        const applyBtn = /^https?:\/\//i.test(j.apply_url || "")
+          ? `<a class="btn btn-sm ${btnCls}" href="${esc(j.apply_url)}" target="_blank" rel="noopener noreferrer">View &amp; Apply &rarr;</a>`
+          : `<span class="muted">N/A</span>`;
+        return `
+          <tr>
+            <td style="white-space:nowrap;"><span class="badge ${relCls}">${j.match_score}% ${esc(j.relevance_tier)}</span></td>
+            <td><strong>${esc(j.title)}</strong><div class="muted">${esc(j.organization)}</div></td>
+            <td>${esc(j.location_detail || j.city)}<div class="muted">${esc(j.region)}</div></td>
+            <td style="white-space:nowrap;">${esc(j.posted_freshness)}</td>
+            <td style="max-width:290px;">${esc(j.match_note || "")}</td>
+            <td>${applyBtn}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  async function runLiveJobSearch() {
+    const criteriaId = document.getElementById("liveCriteriaSelect").value;
+    if (!criteriaId) {
+      toast("Select a job criteria first.", "error");
+      return;
+    }
+
+    const hubFilter = document.getElementById("liveHubSelect").value || "ALL";
+    const freshness = document.getElementById("liveFreshnessSelect").value || "7d";
+    const keywordOverride = document.getElementById("liveKeywordInput").value.trim();
+    const btn = document.getElementById("runLiveSearchBtn");
+
+    state.liveSearching = true;
+    btn.disabled = true;
+    btn.textContent = "Searching Live...";
+    document.getElementById("liveSearchStatusText").textContent = "Fetching live postings right now...";
+    renderLiveSearchResults();
+
+    try {
+      if (!IS_LIVE_SUPABASE) {
+        const crit = state.criteria.find((c) => c.id === criteriaId) || state.criteria[0];
+        const demoHubs = (crit.locations || []).filter((l) => l.active !== false);
+        const h0 = demoHubs[0] || { city: "Bengaluru", region: "India" };
+        state.liveResults = [
+          {
+            title: `Director of ${crit.name}`,
+            organization: "Global Enterprise Corp (Sandbox Live)",
+            region: h0.region,
+            city: h0.city,
+            location_detail: `${h0.city}, ${h0.region}`,
+            posted_freshness: "3 hours ago · LinkedIn Live",
+            apply_url: "https://www.linkedin.com/jobs/",
+            match_score: 91,
+            relevance_tier: "High Relevance",
+            is_excluded: false,
+            match_note: `Matches target role & live search keywords in ${h0.city}`,
+          },
+          {
+            title: `Head of Technology — ${crit.name}`,
+            organization: "Enterprise Retail Group (Sandbox Live)",
+            region: h0.region,
+            city: h0.city,
+            location_detail: `${h0.city}, ${h0.region}`,
+            posted_freshness: "1 day ago · LinkedIn Live",
+            apply_url: "https://www.linkedin.com/jobs/",
+            match_score: 83,
+            relevance_tier: "Medium Relevance",
+            is_excluded: false,
+            match_note: `Aligned with domain keywords in ${h0.city}`,
+          },
+        ];
+        state.liveMeta = {
+          criteria_name: crit.name,
+          hubs_searched: demoHubs.slice(0, 6).map((h) => `${h.city}, ${h.region}`),
+          rate_limited_queries: 0,
+          fetched_at: new Date().toISOString(),
+          quick_portal_links: [
+            { label: "LinkedIn Live", url: "https://www.linkedin.com/jobs/" },
+            { label: "Indeed Live", url: "https://www.indeed.com/" },
+          ],
+        };
+        document.getElementById("liveSearchStatusText").textContent =
+          `Sandbox live search complete for "${crit.name}" (${state.liveResults.length} postings).`;
+        return;
+      }
+
+      const { data: sessData } = await sb.auth.getSession();
+      const accessToken = sessData && sessData.session ? sessData.session.access_token : "";
+      if (!accessToken) {
+        toast("Please sign in again to run a live search.", "error");
+        return;
+      }
+
+      const resp = await fetch("/api/live-job-search", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          criteria_id: criteriaId,
+          hub_filter: hubFilter,
+          freshness,
+          keyword_override: keywordOverride,
+        }),
+      });
+      const result = await resp.json().catch(() => ({}));
+      if (!resp.ok || !result.ok) {
+        throw new Error(result.error || `Live search failed (HTTP ${resp.status})`);
+      }
+
+      state.liveResults = result.jobs || [];
+      state.liveMeta = result;
+      const fetchedTime = new Date(result.fetched_at || Date.now()).toLocaleTimeString();
+      document.getElementById("liveSearchStatusText").textContent =
+        `Live results for "${result.criteria_name}" across ${(result.hubs_searched || []).length} hub(s) — fetched at ${fetchedTime}.`;
+      toast(`Found ${result.total_found || 0} live posting(s)!`, "success");
+    } catch (err) {
+      document.getElementById("liveSearchStatusText").textContent = `Live search error: ${err.message}`;
+      toast(err.message, "error");
+    } finally {
+      state.liveSearching = false;
+      btn.disabled = false;
+      btn.innerHTML = "&#128269; Search Live Postings";
+      renderLiveSearchResults();
+    }
+  }
+
+  document.getElementById("liveCriteriaSelect").addEventListener("change", (e) => {
+    populateLiveHubSelector(e.target.value);
+  });
+  document.getElementById("runLiveSearchBtn").addEventListener("click", runLiveJobSearch);
+  document.getElementById("liveRelevanceFilter").addEventListener("change", renderLiveSearchResults);
+  document.getElementById("liveResultSearchInput").addEventListener("input", renderLiveSearchResults);
+  document.getElementById("liveHideExcluded").addEventListener("change", renderLiveSearchResults);
 
   document.getElementById("overviewRelevanceFilter").addEventListener("change", renderCriteriaOverviewPage);
   document.getElementById("overviewStatusFilter").addEventListener("change", renderCriteriaOverviewPage);

@@ -269,6 +269,10 @@ class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
             "c_recipient_1",
             "c_recipient_2",
             "c_recipient_3",
+            "page-live",
+            "liveCriteriaSelect",
+            "liveJobsTableBody",
+            "runLiveSearchBtn",
             "page-overview",
             "criteriaOverviewList",
             "firstDigestBanner",
@@ -277,6 +281,7 @@ class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
 
         worker_js = (ROOT_DIR / "worker.js").read_text(encoding="utf-8")
         self.assertIn("/api/trigger-first-digest", worker_js)
+        self.assertIn("/api/live-job-search", worker_js)
 
         # Ensure NO secret key ever leaks into public frontend or wrangler files
         for fname, text in [

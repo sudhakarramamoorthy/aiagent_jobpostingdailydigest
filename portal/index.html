@@ -29,6 +29,7 @@
 
     <nav class="nav-links">
       <button class="nav-btn active" data-page="criteria">My Job Criteria</button>
+      <button class="nav-btn" data-page="live">View Current Job Postings</button>
       <button class="nav-btn" data-page="overview">Criteria &amp; Jobs View</button>
       <button class="nav-btn" data-page="jobs">Job Tracker</button>
       <button class="nav-btn" data-page="help">How to Use (Self-Help)</button>
@@ -250,6 +251,7 @@
           <div id="criteriaQuotaText" class="muted">Loading your criteria...</div>
         </div>
         <div class="row-gap">
+          <button id="openLiveQuickBtn" class="btn btn-success btn-sm">&#128269; View Current Postings</button>
           <button id="openOverviewQuickBtn" class="btn btn-sm">&#128203; Criteria &amp; Jobs Web View</button>
           <button id="openHelpQuickBtn" class="btn btn-sm">&#10067; Self-Help Guide</button>
           <button id="newCriteriaBtn" class="btn btn-primary">+ New Job Criteria</button>
@@ -379,6 +381,97 @@
               </div>
             </form>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 2A: LIVE VIEW CURRENT JOB POSTINGS (REAL-TIME SEARCH) -->
+    <section id="page-live" class="hidden">
+      <div class="row-between" style="margin-bottom:14px;">
+        <div>
+          <h2 style="margin:0;font-size:20px;font-weight:800;">View Current Job Postings (Live Search)</h2>
+          <div id="liveSearchStatusText" class="muted">Select a criteria and click Search Live Postings to fetch current jobs directly in your browser.</div>
+        </div>
+        <button id="runLiveSearchBtn" type="button" class="btn btn-primary">&#128269; Search Live Postings</button>
+      </div>
+
+      <div class="card">
+        <div class="card-body">
+          <div class="live-controls-grid">
+            <div>
+              <label for="liveCriteriaSelect">Job Search Criteria</label>
+              <select id="liveCriteriaSelect"></select>
+            </div>
+            <div>
+              <label for="liveHubSelect">Target City / Hub</label>
+              <select id="liveHubSelect">
+                <option value="ALL">All Active Hubs (Top 6)</option>
+              </select>
+            </div>
+            <div>
+              <label for="liveFreshnessSelect">Posted Within</label>
+              <select id="liveFreshnessSelect">
+                <option value="7d" selected>Last 7 Days</option>
+                <option value="24h">Last 24 Hours</option>
+                <option value="30d">Last 30 Days</option>
+              </select>
+            </div>
+            <div>
+              <label for="liveKeywordInput">Custom Keyword Override <span class="muted">(Optional)</span></label>
+              <input type="text" id="liveKeywordInput" placeholder="Leave blank to use criteria keywords" />
+            </div>
+          </div>
+
+          <div class="row-between" style="margin-top:12px;padding-top:12px;border-top:1px solid #e2e8f0;">
+            <div class="row-gap">
+              <select id="liveRelevanceFilter" style="width:175px;">
+                <option value="ALL">All Live Matches</option>
+                <option value="High Relevance">High Relevance</option>
+                <option value="Medium Relevance">Medium Relevance</option>
+                <option value="Live Match">Other Live Matches</option>
+              </select>
+              <input type="text" id="liveResultSearchInput" placeholder="Filter live results..." style="width:200px;" />
+              <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+                <input type="checkbox" id="liveHideExcluded" checked style="width:16px;height:16px;" />
+                <span>Hide Excluded Roles</span>
+              </label>
+            </div>
+            <div id="liveQuickLinks" class="row-gap"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card"><div class="muted">Live Postings Found</div><div id="liveKpiTotal" class="kpi-val">0</div></div>
+        <div class="kpi-card"><div class="muted">High Relevance</div><div id="liveKpiHigh" class="kpi-val" style="color:#15803d;">0</div></div>
+        <div class="kpi-card"><div class="muted">Medium Relevance</div><div id="liveKpiMedium" class="kpi-val" style="color:#c2410c;">0</div></div>
+        <div class="kpi-card"><div class="muted">Hubs Searched</div><div id="liveKpiHubs" class="kpi-val" style="color:#1d4ed8;">0</div></div>
+      </div>
+
+      <div id="liveRateLimitNotice" class="first-digest-banner hidden" style="background:#eff6ff;border-color:#bfdbfe;border-left-color:#2563eb;color:#1e3a8a;">
+        <div>
+          <h3 style="color:#1e3a8a;">Note on Live Portal Rate Limiting</h3>
+          <p id="liveRateLimitText" style="color:#1e40af;"></p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap" style="border:none;border-radius:0;">
+          <table>
+            <thead>
+              <tr>
+                <th>Relevance</th>
+                <th>Role &amp; Organization</th>
+                <th>Location</th>
+                <th>Posted</th>
+                <th>Match Signal</th>
+                <th>Apply</th>
+              </tr>
+            </thead>
+            <tbody id="liveJobsTableBody">
+              <tr><td colspan="6" style="text-align:center;color:#64748b;padding:28px;">Click <strong>Search Live Postings</strong> above to fetch current job listings in real time.</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
