@@ -244,11 +244,13 @@ class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
                 if isinstance(node, ast.JoinedStr):
                     for val in node.values:
                         if isinstance(val, ast.FormattedValue):
-                            seg = ast.get_source_segment(src, val) or ""
+                            # Check val.value (the inner expression inside {...}), NOT val itself,
+                            # because Python 3.11 sets FormattedValue's span to the whole f-string.
+                            expr_seg = ast.get_source_segment(src, val.value) or ""
                             self.assertNotIn(
                                 "\\",
-                                seg,
-                                f"Python 3.11 incompatible backslash in f-string at {path.name}:{val.lineno}",
+                                expr_seg,
+                                f"Python 3.11 incompatible backslash in f-string expression at {path.name}:{val.lineno}: {expr_seg}",
                             )
 
     def test_portal_dom_ids_security_headers_and_no_leaked_secrets(self) -> None:
