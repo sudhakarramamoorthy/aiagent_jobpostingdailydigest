@@ -2956,6 +2956,127 @@ def send_welcome_first_digest_email(
     return True
 
 
+def mask_email_address(email: str) -> str:
+    """Mask an email address for privacy, showing only a few characters (e.g. jo***@g***.com)."""
+    cleaned = (email or "").strip()
+    if "@" not in cleaned:
+        return "***"
+    local, domain = cleaned.split("@", 1)
+    if len(local) <= 1:
+        masked_local = "*"
+    elif len(local) == 2:
+        masked_local = f"{local[0]}***"
+    else:
+        masked_local = f"{local[:2]}***"
+
+    if "." in domain:
+        host, tld = domain.rsplit(".", 1)
+        masked_host = f"{host[0]}***" if host else "***"
+        masked_domain = f"{masked_host}.{tld}"
+    else:
+        masked_domain = f"{domain[0]}***" if domain else "***"
+
+    return f"{masked_local}@{masked_domain}"
+
+
+def send_master_new_user_notification(
+    new_user_email: str,
+    master_email: str,
+    total_user_profiles: int,
+    *,
+    gmail_user: str | None = None,
+    gmail_app_password: str | None = None,
+    resend_api_key: str | None = None,
+    resend_from: str | None = None,
+    email_provider: str | None = None,
+    dry_run: bool = False,
+    recipient_override: list[str] | None = None,
+) -> bool:
+    """Send a simple plain-text new-user signup alert (with masked email & total user count) to the master user."""
+    resolved_master = (master_email or "").strip()
+    if not resolved_master:
+        logger.info("No master user configured (is_master_user=true); skipping new-user admin alert.")
+        return False
+
+    if resolved_master.lower() == (new_user_email or "").strip().lower():
+        logger.info("New signup matches master user; skipping self-notification.")
+        return False
+
+    masked = mask_email_address(new_user_email)
+    now_ist_label = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
+    subject = f"New User Signup Notification (Total Users: {int(total_user_profiles)})"
+    plain_body = "\n".join(
+        [
+            "Hello,",
+            "",
+            "A new user has signed up on Job Digest Portal.",
+            "",
+            f"New User (Masked)              : {masked}",
+            f"Signup Date                    : {now_ist_label}",
+            f"Total User Profiles as on Date : {int(total_user_profiles)}",
+            "",
+            "-- Job Digest Portal",
+        ]
+    )
+    simple_html = (
+        '<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#0f172a;line-height:1.6;">'
+        "<p>Hello,</p>"
+        "<p>A new user has signed up on Job Digest Portal.</p>"
+        f"<p><strong>New User (Masked):</strong> {html.escape(masked)}<br>"
+        f"<strong>Signup Date:</strong> {html.escape(now_ist_label)}<br>"
+        f"<strong>Total User Profiles as on Date:</strong> {int(total_user_profiles)}</p>"
+        "<p style=\"color:#64748b;\">-- Job Digest Portal</p>"
+        "</div>"
+    )
+
+    recipients = list(recipient_override) if recipient_override else [resolved_master]
+    provider = _resolve_email_provider(email_provider=email_provider, resend_api_key=resend_api_key)
+
+    if dry_run:
+        logger.info(
+            "DRY_RUN: would send master signup alert via %s | to=%s | masked=%s | total_users=%d",
+            provider.upper(),
+            ", ".join(recipients),
+            masked,
+            int(total_user_profiles),
+        )
+        return True
+
+    if provider == "resend":
+        from cloud_backend import send_email_via_resend
+
+        api_key = (resend_api_key if resend_api_key is not None else os.getenv("RESEND_API_KEY", "")).strip()
+        from_addr = (resend_from or os.getenv("RESEND_FROM", "")).strip() or "Job Digest Agent <onboarding@resend.dev>"
+        send_email_via_resend(
+            api_key=api_key,
+            from_address=from_addr,
+            recipients=recipients,
+            subject=subject,
+            html_body=simple_html,
+            plain_body=plain_body,
+            api_url=os.getenv("RESEND_API_URL", "https://api.resend.com/emails").strip(),
+        )
+        logger.info("Master new-user notification sent via Resend to %s (total=%d).", ", ".join(recipients), int(total_user_profiles))
+        return True
+
+    sender = (gmail_user or os.getenv("GMAIL_USER", "")).strip()
+    app_password = re.sub(r"\s+", "", gmail_app_password or os.getenv("GMAIL_APP_PASSWORD", ""))
+    if not sender or not app_password:
+        raise ValueError("GMAIL_USER and GMAIL_APP_PASSWORD must be configured to send master notification via Gmail SMTP.")
+
+    msg = MIMEText(plain_body, "plain", "utf-8")
+    msg["Subject"] = subject
+    msg["From"] = f"Job Digest Portal <{sender}>"
+    msg["To"] = ", ".join(recipients)
+
+    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+        server.login(sender, app_password)
+        server.sendmail(sender, recipients, msg.as_string())
+
+    logger.info("Master new-user notification sent via Gmail SMTP to %s (total=%d).", ", ".join(recipients), int(total_user_profiles))
+    return True
+
+
 def send_live_search_results_email(
     profile: SearchProfile,
     raw_live_jobs: list[dict[str, Any]],
@@ -3381,16 +3502,31 @@ def main() -> None:
             )
             return
 
-        if trigger_reason == "first_signup" and target_user_email and not profiles:
-            user_rows = supabase_client.list_user_profiles(email_filter=target_user_email)
-            full_name = str(user_rows[0].get("full_name") or "") if user_rows else ""
-            send_welcome_first_digest_email(
-                user_email=target_user_email,
-                full_name=full_name,
-                dry_run=dry_run,
-                recipient_override=recipient_override,
-            )
-            return
+        if trigger_reason == "first_signup" and target_user_email:
+            master_email = supabase_client.get_master_user_email()
+            if master_email:
+                try:
+                    total_profiles = supabase_client.count_total_user_profiles()
+                    send_master_new_user_notification(
+                        new_user_email=target_user_email,
+                        master_email=master_email,
+                        total_user_profiles=total_profiles,
+                        dry_run=dry_run,
+                        recipient_override=recipient_override,
+                    )
+                except Exception as exc:
+                    logger.warning("Master new-user notification failed (non-blocking): %s", exc)
+
+            if not profiles:
+                user_rows = supabase_client.list_user_profiles(email_filter=target_user_email)
+                full_name = str(user_rows[0].get("full_name") or "") if user_rows else ""
+                send_welcome_first_digest_email(
+                    user_email=target_user_email,
+                    full_name=full_name,
+                    dry_run=dry_run,
+                    recipient_override=recipient_override,
+                )
+                return
     else:
         init_db(DEFAULT_DB_PATH).close()
         maybe_run_monthly_purge(

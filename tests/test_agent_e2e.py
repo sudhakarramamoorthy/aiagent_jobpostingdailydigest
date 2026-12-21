@@ -39,8 +39,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 class _MockCloudState:
     def __init__(self) -> None:
         self.profiles: list[dict[str, Any]] = [
-            {"id": "uid-a", "email": "usera@gmail.com", "full_name": "User A", "onboarding_completed": True, "max_criteria_limit": 5},
-            {"id": "uid-b", "email": "userb@outlook.com", "full_name": "User B", "onboarding_completed": True, "max_criteria_limit": 5},
+            {"id": "uid-a", "email": "usera@gmail.com", "full_name": "User A", "onboarding_completed": True, "is_master_user": True, "max_criteria_limit": 5},
+            {"id": "uid-b", "email": "userb@outlook.com", "full_name": "User B", "onboarding_completed": True, "is_master_user": False, "max_criteria_limit": 5},
         ]
         self.criteria: list[dict[str, Any]] = [
             {
@@ -131,6 +131,8 @@ def _start_mock_cloud_server(state: _MockCloudState) -> tuple[HTTPServer, str]:
                 if "email" in qs:
                     target = qs["email"][0].replace("ilike.", "").lower()
                     rows = [r for r in rows if r["email"].lower() == target]
+                if "is_master_user" in qs and qs["is_master_user"][0] == "eq.true":
+                    rows = [r for r in rows if r.get("is_master_user") is True]
                 return self._send_json(200, rows)
 
             if parsed.path == "/rest/v1/jd_job_criteria":
@@ -314,6 +316,7 @@ class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
             "auth.uid() = user_id",
             "jd_enforce_criteria_quota",
             "on_auth_user_created_jd",
+            "is_master_user",
         ):
             self.assertIn(required, sql)
 
@@ -552,6 +555,62 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
             self.assertIn("Welcome to Job Digest Portal", welcome["subject"])
             self.assertIn("Saved Jobs &amp; Tracker", welcome["html"])
             self.assertIn("High Relevance", welcome["html"])
+
+    def test_mask_email_and_master_user_signup_notification(self) -> None:
+        self.assertEqual(agent.mask_email_address("john.doe@gmail.com"), "jo***@g***.com")
+        self.assertEqual(agent.mask_email_address("ab@zohomail.in"), "a***@z***.in")
+        self.assertEqual(agent.mask_email_address("x@outlook.com"), "*@o***.com")
+
+        master_email = self.sb.get_master_user_email()
+        self.assertEqual(master_email, "usera@gmail.com")
+        total_users = self.sb.count_total_user_profiles()
+        self.assertEqual(total_users, 2)
+
+        env_patch = {
+            "RESEND_API_KEY": "re_ci_test_key",
+            "RESEND_API_URL": f"{self.base_url}/resend/emails",
+            "RESEND_FROM": "Job Digest Agent <onboarding@resend.dev>",
+            "EMAIL_PROVIDER": "resend",
+        }
+        with patch.dict(os.environ, env_patch, clear=False):
+            # Self-signup by master user must skip notification
+            self.assertFalse(
+                agent.send_master_new_user_notification(
+                    new_user_email="usera@gmail.com",
+                    master_email=master_email,
+                    total_user_profiles=total_users,
+                )
+            )
+            self.assertEqual(len(self.state.resend_emails), 0)
+
+            # DRY_RUN sends nothing
+            self.assertTrue(
+                agent.send_master_new_user_notification(
+                    new_user_email="newsignup@outlook.com",
+                    master_email=master_email,
+                    total_user_profiles=total_users,
+                    dry_run=True,
+                )
+            )
+            self.assertEqual(len(self.state.resend_emails), 0)
+
+            # Live notification to master user with masked email + total user count
+            self.assertTrue(
+                agent.send_master_new_user_notification(
+                    new_user_email="newsignup@outlook.com",
+                    master_email=master_email,
+                    total_user_profiles=total_users,
+                    dry_run=False,
+                )
+            )
+            self.assertEqual(len(self.state.resend_emails), 1)
+            alert = self.state.resend_emails[0]
+            self.assertEqual(alert["to"], ["usera@gmail.com"])
+            self.assertIn("Total Users: 2", alert["subject"])
+            self.assertIn("ne***@o***.com", alert["text"])
+            self.assertIn("Total User Profiles as on Date : 2", alert["text"])
+            self.assertNotIn("newsignup@outlook.com", alert["text"])
+            self.assertNotIn("newsignup@outlook.com", alert["html"])
 
     def test_mail_live_search_results_email_with_excel_attachment(self) -> None:
         user_a = agent.load_supabase_profiles(self.sb, filter_user_email="usera@gmail.com")

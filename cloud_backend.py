@@ -167,6 +167,33 @@ class SupabaseClient:
         rows = self._request("GET", "/rest/v1/jd_user_profiles", params=params)
         return rows if isinstance(rows, list) else []
 
+    def get_master_user_email(self) -> str:
+        """Fetch the master user's email dynamically from `jd_user_profiles` (`is_master_user=true`)."""
+        try:
+            rows = self._request(
+                "GET",
+                "/rest/v1/jd_user_profiles",
+                params={
+                    "select": "email",
+                    "is_master_user": "eq.true",
+                    "limit": "1",
+                },
+            )
+            if isinstance(rows, list) and rows:
+                return str(rows[0].get("email") or "").strip()
+        except Exception as exc:
+            logger.warning("Could not query is_master_user from jd_user_profiles: %s", exc)
+        return ""
+
+    def count_total_user_profiles(self) -> int:
+        """Return total number of registered user profiles in `jd_user_profiles`."""
+        rows = self._request(
+            "GET",
+            "/rest/v1/jd_user_profiles",
+            params={"select": "id", "limit": "5000"},
+        )
+        return len(rows) if isinstance(rows, list) else 0
+
     def list_active_criteria_rows(self, user_id_filter: str = "") -> list[dict[str, Any]]:
         """Fetch active criteria rows from `jd_job_criteria`."""
         params: dict[str, str] = {
