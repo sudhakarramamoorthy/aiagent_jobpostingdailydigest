@@ -2,6 +2,7 @@
   "name": "dailyjobposting",
   "main": "worker.js",
   "compatibility_date": "2026-12-20",
+  "keep_vars": true,
   "assets": {
     "directory": "./portal",
     "binding": "ASSETS"
