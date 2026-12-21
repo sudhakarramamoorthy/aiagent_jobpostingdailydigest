@@ -273,6 +273,7 @@ class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
             "liveCriteriaSelect",
             "liveJobsTableBody",
             "runLiveSearchBtn",
+            "mailLiveSearchBtn",
             "page-overview",
             "criteriaOverviewList",
             "firstDigestBanner",
@@ -282,6 +283,7 @@ class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
         worker_js = (ROOT_DIR / "worker.js").read_text(encoding="utf-8")
         self.assertIn("/api/trigger-first-digest", worker_js)
         self.assertIn("/api/live-job-search", worker_js)
+        self.assertIn("/api/mail-live-search", worker_js)
 
         # Ensure NO secret key ever leaks into public frontend or wrangler files
         for fname, text in [
@@ -550,6 +552,56 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
             self.assertIn("Welcome to Job Digest Portal", welcome["subject"])
             self.assertIn("Criteria &amp; Jobs View", welcome["html"])
             self.assertIn("High Relevance", welcome["html"])
+
+    def test_mail_live_search_results_email_with_excel_attachment(self) -> None:
+        user_a = agent.load_supabase_profiles(self.sb, filter_user_email="usera@gmail.com")
+        sample_live = [
+            {
+                "title": "Director of Retail Tech",
+                "organization": "RetailCloud Global",
+                "region": "India",
+                "city": "Chennai",
+                "posted_freshness": "2 hours ago · LinkedIn",
+                "match_score": 91,
+                "relevance_tier": "High Relevance",
+                "reason": "Matches target role (Director) · Domain signals: Retail, OMS",
+                "apply_url": "https://in.linkedin.com/jobs/view/777",
+            },
+            {
+                "title": "Head of Enterprise Systems",
+                "organization": "OmniStore Co",
+                "region": "UAE",
+                "city": "Dubai",
+                "posted_freshness": "1 day ago · LinkedIn",
+                "match_score": 83,
+                "relevance_tier": "Medium Relevance",
+                "reason": "Matches target role (Head of IT)",
+                "apply_url": "https://ae.linkedin.com/jobs/view/888",
+            },
+        ]
+        env_patch = {
+            "RESEND_API_KEY": "re_ci_test_key",
+            "RESEND_API_URL": f"{self.base_url}/resend/emails",
+            "RESEND_FROM": "Job Digest Agent <onboarding@resend.dev>",
+            "EMAIL_PROVIDER": "resend",
+        }
+        with patch.dict(os.environ, env_patch, clear=False):
+            ok_dry = agent.send_live_search_results_email(user_a[0], sample_live, dry_run=True)
+            self.assertTrue(ok_dry)
+            self.assertEqual(len(self.state.resend_emails), 0)
+
+            ok_live = agent.send_live_search_results_email(user_a[0], sample_live, dry_run=False)
+            self.assertTrue(ok_live)
+            self.assertEqual(len(self.state.resend_emails), 1)
+            sent = self.state.resend_emails[0]
+            self.assertEqual(sent["to"], ["usera@gmail.com", "backupa@zohomail.in"])
+            self.assertIn("Live Search Results", sent["subject"])
+            self.assertIn("RetailCloud Global", sent["html"])
+            self.assertIn("High Relevance", sent["html"])
+            self.assertEqual(len(sent.get("attachments", [])), 1)
+            wb = load_workbook(io.BytesIO(base64.b64decode(sent["attachments"][0]["content"])))
+            self.assertEqual(wb.sheetnames, ["Job Listings", "Summary"])
+            self.assertEqual(wb["Job Listings"].max_row, 3)
 
 
 if __name__ == "__main__":

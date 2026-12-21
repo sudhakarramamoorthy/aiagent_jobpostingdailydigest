@@ -400,6 +400,138 @@ async function handleLiveJobSearch(request, env) {
   });
 }
 
+function parseRecipientEmails(rawStr, fallbackEmail) {
+  const out = [];
+  const seen = new Set();
+  for (const token of String(rawStr || "").split(/[,;\s]+/)) {
+    const cleaned = token.trim();
+    if (!cleaned || !cleaned.includes("@")) continue;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(cleaned);
+    }
+  }
+  if (!out.length && fallbackEmail) out.push(fallbackEmail);
+  return out;
+}
+
+async function handleMailLiveSearch(request, env) {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
+  }
+
+  const auth = await authenticateSupabaseUser(request, env);
+  if (auth.errorResponse) return auth.errorResponse;
+
+  const githubToken = (env.GITHUB_DISPATCH_TOKEN || "").trim();
+  const githubRepo = (env.GITHUB_REPO || "sudhakarramamoorthy/aiagent_jobpostingdailydigest").trim();
+  const workflowFile = (env.GITHUB_WORKFLOW_FILE || "daily_digest.yml").trim();
+
+  let body = {};
+  try {
+    body = await request.json();
+  } catch (_err) {
+    body = {};
+  }
+
+  const criteriaId = String(body.criteria_id || "").trim();
+  const rawJobs = Array.isArray(body.jobs) ? body.jobs : [];
+  if (!criteriaId) {
+    return jsonResponse({ ok: false, error: "criteria_id is required" }, 400);
+  }
+  if (!rawJobs.length) {
+    return jsonResponse({ ok: false, error: "No live search postings to mail. Run a live search first." }, 400);
+  }
+
+  // Fetch authoritative criteria & recipient_emails via RLS-scoped user JWT
+  const critResp = await fetch(
+    `${auth.supabaseUrl}/rest/v1/jd_job_criteria?id=eq.${encodeURIComponent(criteriaId)}&select=id,name,recipient_emails`,
+    {
+      headers: {
+        apikey: auth.supabaseAnonKey,
+        Authorization: `Bearer ${auth.token}`,
+        Accept: "application/json",
+      },
+    }
+  );
+  if (!critResp.ok) {
+    return jsonResponse({ ok: false, error: "Could not verify criteria in Supabase" }, 502);
+  }
+  const critRows = await critResp.json();
+  if (!Array.isArray(critRows) || !critRows.length) {
+    return jsonResponse({ ok: false, error: "Criteria not found or access denied" }, 404);
+  }
+  const criteria = critRows[0];
+  const recipients = parseRecipientEmails(criteria.recipient_emails, auth.userEmail);
+
+  // Compact & sanitize jobs safely under GitHub workflow_dispatch payload limit (~26 KB max)
+  const compactJobs = [];
+  let runningBytes = 2;
+  for (const j of rawJobs.slice(0, 30)) {
+    const item = {
+      title: String(j.title || "").slice(0, 140),
+      organization: String(j.organization || "").slice(0, 100),
+      region: String(j.region || "Global").slice(0, 50),
+      city: String(j.city || j.location_detail || "").slice(0, 60),
+      posted_freshness: String(j.posted_freshness || "Live · LinkedIn").slice(0, 60),
+      match_score: Math.max(0, Math.min(100, Number(j.match_score || 0))),
+      relevance_tier: String(j.relevance_tier || "Live Match").slice(0, 30),
+      reason: String(j.match_note || j.reason || "Live search result").slice(0, 220),
+      apply_url: String(j.apply_url || "").slice(0, 260),
+    };
+    const serializedLen = JSON.stringify(item).length + 2;
+    if (runningBytes + serializedLen > 26000) break;
+    runningBytes += serializedLen;
+    compactJobs.push(item);
+  }
+
+  if (!githubToken) {
+    return jsonResponse(
+      { ok: false, error: "GITHUB_DISPATCH_TOKEN secret is not configured in Cloudflare Worker Settings." },
+      503
+    );
+  }
+
+  const ghResp = await fetch(
+    `https://api.github.com/repos/${githubRepo}/actions/workflows/${workflowFile}/dispatches`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${githubToken}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+        "User-Agent": "JobDigestPortalWorker/1.0",
+      },
+      body: JSON.stringify({
+        ref: "main",
+        inputs: {
+          target_user_email: auth.userEmail,
+          trigger_reason: "mail_live_search",
+          criteria_id: criteria.id,
+          live_jobs_json: JSON.stringify(compactJobs),
+        },
+      }),
+    }
+  );
+
+  if (!ghResp.ok) {
+    const errText = await ghResp.text().catch(() => "");
+    return jsonResponse(
+      { ok: false, error: `Email dispatch failed (${ghResp.status}): ${errText.slice(0, 200)}` },
+      502
+    );
+  }
+
+  return jsonResponse({
+    ok: true,
+    criteria_name: criteria.name,
+    recipients,
+    jobs_count: compactJobs.length,
+  });
+}
+
 async function handleTriggerFirstDigest(request, env) {
   if (request.method !== "POST") {
     return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
@@ -516,6 +648,9 @@ export default {
     }
     if (url.pathname === "/api/live-job-search") {
       return handleLiveJobSearch(request, env);
+    }
+    if (url.pathname === "/api/mail-live-search") {
+      return handleMailLiveSearch(request, env);
     }
     return env.ASSETS.fetch(request);
   },

@@ -1303,6 +1303,12 @@
       return true;
     });
 
+    state.liveFilteredResults = filtered;
+    const mailBtn = document.getElementById("mailLiveSearchBtn");
+    if (mailBtn) {
+      mailBtn.disabled = state.liveSearching || filtered.length === 0;
+    }
+
     const tbody = document.getElementById("liveJobsTableBody");
     if (state.liveSearching) {
       tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#1e40af;font-weight:600;padding:30px;">&#128269; Scouting live current job postings across your active hubs...</td></tr>`;
@@ -1446,10 +1452,71 @@
     }
   }
 
+  async function mailLiveSearchResults() {
+    const criteriaId = document.getElementById("liveCriteriaSelect").value;
+    const jobsToMail = state.liveFilteredResults || [];
+    if (!criteriaId || !jobsToMail.length) {
+      toast("Run a live search with at least 1 visible posting first.", "error");
+      return;
+    }
+
+    const crit = state.criteria.find((c) => c.id === criteriaId);
+    const recipientsLabel = (crit && crit.recipient_emails) || (state.user && state.user.email) || "your email";
+    const btn = document.getElementById("mailLiveSearchBtn");
+    btn.disabled = true;
+    btn.textContent = "Sending Email...";
+
+    try {
+      if (!IS_LIVE_SUPABASE) {
+        toast(
+          `Sandbox: Mailed ${jobsToMail.length} live posting(s) for "${crit ? crit.name : "Criteria"}" to ${recipientsLabel}!`,
+          "success"
+        );
+        return;
+      }
+
+      const { data: sessData } = await sb.auth.getSession();
+      const accessToken = sessData && sessData.session ? sessData.session.access_token : "";
+      if (!accessToken) {
+        toast("Please sign in again to email results.", "error");
+        return;
+      }
+
+      const resp = await fetch("/api/mail-live-search", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          criteria_id: criteriaId,
+          jobs: jobsToMail.slice(0, 30),
+        }),
+      });
+      const result = await resp.json().catch(() => ({}));
+      if (!resp.ok || !result.ok) {
+        throw new Error(result.error || `Failed to mail search results (HTTP ${resp.status})`);
+      }
+
+      const toList = Array.isArray(result.recipients) && result.recipients.length
+        ? result.recipients.join(", ")
+        : recipientsLabel;
+      document.getElementById("liveSearchStatusText").textContent =
+        `Email triggered for ${result.jobs_count} live posting(s) -> ${toList} (arrives in ~1-2 minutes).`;
+      toast(`Search results (${result.jobs_count} roles) queued for delivery to ${toList}!`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      btn.innerHTML = "&#128231; Mail this search Result";
+      btn.disabled = state.liveSearching || !(state.liveFilteredResults && state.liveFilteredResults.length);
+    }
+  }
+
   document.getElementById("liveCriteriaSelect").addEventListener("change", (e) => {
     populateLiveHubSelector(e.target.value);
   });
   document.getElementById("runLiveSearchBtn").addEventListener("click", runLiveJobSearch);
+  document.getElementById("mailLiveSearchBtn").addEventListener("click", mailLiveSearchResults);
   document.getElementById("liveRelevanceFilter").addEventListener("change", renderLiveSearchResults);
   document.getElementById("liveResultSearchInput").addEventListener("input", renderLiveSearchResults);
   document.getElementById("liveHideExcluded").addEventListener("change", renderLiveSearchResults);

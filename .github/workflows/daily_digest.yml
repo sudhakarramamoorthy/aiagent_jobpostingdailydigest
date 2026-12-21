@@ -11,9 +11,19 @@ on:
         default: ""
         type: string
       trigger_reason:
-        description: "Trigger reason (scheduled | first_signup | first_criteria)"
+        description: "Trigger reason (scheduled | first_signup | first_criteria | mail_live_search)"
         required: false
         default: "scheduled"
+        type: string
+      criteria_id:
+        description: "Optional: specific Supabase criteria UUID (used by mail_live_search)"
+        required: false
+        default: ""
+        type: string
+      live_jobs_json:
+        description: "Optional: JSON array of live search postings to email immediately"
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -55,6 +65,8 @@ jobs:
           LOCATIONS_SHEET_URL: ${{ secrets.LOCATIONS_SHEET_URL }}
           TARGET_USER_EMAIL: ${{ inputs.target_user_email }}
           TRIGGER_REASON: ${{ inputs.trigger_reason }}
+          TARGET_CRITERIA_ID: ${{ inputs.criteria_id }}
+          LIVE_JOBS_JSON: ${{ inputs.live_jobs_json }}
         run: python agent.py
 
       - name: Commit and push updated local DB and Excel trackers (local mode only)

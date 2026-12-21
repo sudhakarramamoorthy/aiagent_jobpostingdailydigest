@@ -2956,6 +2956,223 @@ def send_welcome_first_digest_email(
     return True
 
 
+def send_live_search_results_email(
+    profile: SearchProfile,
+    raw_live_jobs: list[dict[str, Any]],
+    *,
+    gmail_user: str | None = None,
+    gmail_app_password: str | None = None,
+    resend_api_key: str | None = None,
+    resend_from: str | None = None,
+    email_provider: str | None = None,
+    dry_run: bool = False,
+    recipient_override: list[str] | None = None,
+) -> bool:
+    """Email on-demand live search results (HTML + plain text + Excel tracker) to a criteria's recipients."""
+    if not raw_live_jobs:
+        logger.warning("[%s] mail_live_search called with 0 jobs; skipping email.", profile.profile_id)
+        return False
+
+    now_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    now_ist = datetime.now(IST)
+    date_label = now_ist.strftime("%A, %d %b %Y")
+    tier_to_flag = {
+        "high relevance": "GREEN",
+        "medium relevance": "ORANGE",
+        "low relevance": "RED",
+    }
+
+    normalized: list[dict[str, Any]] = []
+    for item in raw_live_jobs:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        if not title:
+            continue
+        score = max(0, min(100, int(round(float(item.get("match_score") or 0)))))
+        tier_raw = str(item.get("relevance_tier") or "").strip()
+        flag = tier_to_flag.get(tier_raw.lower(), determine_flag(score, profile.min_match_score, profile.green_threshold))
+        normalized.append(
+            {
+                "profile_id": profile.profile_id,
+                "job_key": build_job_key(str(item.get("organization") or ""), title, str(item.get("city") or "")),
+                "title": title,
+                "organization": str(item.get("organization") or "Confidential").strip(),
+                "region": str(item.get("region") or "Global").strip(),
+                "city": str(item.get("city") or "").strip(),
+                "posted_freshness": str(item.get("posted_freshness") or "Live · LinkedIn").strip(),
+                "salary_inr": str(item.get("salary_inr") or "See Live Posting").strip(),
+                "tax_rate": str(item.get("tax_rate") or "Jurisdiction Std").strip(),
+                "match_score": score,
+                "flag": flag,
+                "reason": str(item.get("reason") or item.get("match_note") or "Matched your live web search criteria.").strip(),
+                "apply_url": str(item.get("apply_url") or "").strip(),
+                "status": STATUS_ACTIVE,
+                "closing_date": "",
+                "last_checked_at": now_utc,
+                "created_at": now_utc,
+            }
+        )
+
+    if not normalized:
+        return False
+
+    high_jobs = [j for j in normalized if j["flag"] == "GREEN"]
+    medium_jobs = [j for j in normalized if j["flag"] == "ORANGE"]
+    other_jobs = [j for j in normalized if j["flag"] not in ("GREEN", "ORANGE")]
+
+    sections_html: list[str] = []
+    if high_jobs:
+        cards = "".join(_render_job_card(j, "#16a34a", "#dcfce7", "#166534") for j in high_jobs)
+        sections_html.append(
+            '<div style="font-size:16px;font-weight:700;color:#14532d;margin:0 0 10px 0;">'
+            "&#128994; High Relevance Live Matches</div>" + cards
+        )
+    if medium_jobs:
+        cards = "".join(_render_job_card(j, "#ea580c", "#ffedd5", "#9a3412") for j in medium_jobs)
+        sections_html.append(
+            '<div style="font-size:16px;font-weight:700;color:#9a3412;margin:18px 0 10px 0;">'
+            "&#128992; Medium Relevance Live Matches</div>" + cards
+        )
+    if other_jobs:
+        cards = "".join(_render_job_card(j, "#2563eb", "#dbeafe", "#1e40af") for j in other_jobs)
+        sections_html.append(
+            '<div style="font-size:16px;font-weight:700;color:#1e3a8a;margin:18px 0 10px 0;">'
+            "&#128309; Additional Live Matches</div>" + cards
+        )
+
+    excel_bytes = build_profile_excel_bytes(profile=profile, jobs=normalized)
+    safe_base = re.sub(r"[^a-zA-Z0-9_#-]+", "_", profile.profile_name).strip("_") or "live_search"
+    excel_filename = f"{safe_base}_live_results.xlsx"
+
+    subject = f"{profile.profile_name} — Live Search Results"
+    profile_title = html.escape(profile.profile_name)
+    locations_summary = html.escape(format_locations_inline(profile.locations))
+    body_sections = "".join(sections_html)
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{profile_title} — Live Search Results</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f1f5f9;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:680px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(15,23,42,0.08);">
+          <tr>
+            <td style="background-color:#0f172a;padding:24px;color:#ffffff;">
+              <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#93c5fd;margin-bottom:6px;">
+                On-Demand Live Search Results
+              </div>
+              <h1 style="margin:0 0 8px 0;font-size:21px;font-weight:700;color:#ffffff;">{profile_title}</h1>
+              <div style="font-size:13px;color:#cbd5e1;">
+                {html.escape(date_label)} &nbsp;&bull;&nbsp; <strong style="color:#ffffff;">{len(normalized)} Live Posting{"s" if len(normalized) != 1 else ""}</strong>
+                ({len(high_jobs)} High Relevance &middot; {len(medium_jobs)} Medium Relevance)
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px;">
+              {body_sections}
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 24px;font-size:12px;color:#475569;">
+              <div style="margin-bottom:6px;">&#128206; <strong>Attached Tracker:</strong> <code>{html.escape(excel_filename)}</code></div>
+              <div><strong>Configured Hubs:</strong> {locations_summary}</div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+
+    plain_lines = [
+        f"{profile.profile_name} — Live Search Results ({date_label})",
+        f"Total Live Postings: {len(normalized)} ({len(high_jobs)} High Relevance, {len(medium_jobs)} Medium Relevance)",
+        "",
+    ]
+    for j in normalized:
+        plain_lines.extend(
+            [
+                f"- [{j['match_score']}% | {relevance_label(j['flag'])}] {j['title']} | {j['organization']}",
+                f"  Location: {j['city']}, {j['region']} | {j['posted_freshness']}",
+                f"  Signal: {j['reason']}",
+                f"  Apply: {j['apply_url']}",
+                "",
+            ]
+        )
+    plain_lines.append(f"Attached Excel Tracker: {excel_filename}")
+    plain_body = "\n".join(plain_lines)
+
+    provider = _resolve_email_provider(email_provider=email_provider, resend_api_key=resend_api_key)
+    sender = (gmail_user or os.getenv("GMAIL_USER", "")).strip()
+    recipients = list(recipient_override) if recipient_override else (list(profile.recipients) or ([sender] if sender else []))
+    if not recipients:
+        return False
+
+    if dry_run:
+        logger.info(
+            "[%s] DRY_RUN: would email %d live search posting(s) via %s to %s",
+            profile.profile_id,
+            len(normalized),
+            provider.upper(),
+            ", ".join(recipients),
+        )
+        return True
+
+    if provider == "resend":
+        from cloud_backend import send_email_via_resend
+
+        api_key = (resend_api_key if resend_api_key is not None else os.getenv("RESEND_API_KEY", "")).strip()
+        from_addr = (resend_from or os.getenv("RESEND_FROM", "")).strip() or "Job Digest Agent <onboarding@resend.dev>"
+        send_email_via_resend(
+            api_key=api_key,
+            from_address=from_addr,
+            recipients=recipients,
+            subject=subject,
+            html_body=html_body,
+            plain_body=plain_body,
+            attachment_filename=excel_filename,
+            attachment_bytes=excel_bytes,
+            api_url=os.getenv("RESEND_API_URL", "https://api.resend.com/emails").strip(),
+        )
+        logger.info("[%s] Live search results delivered via Resend to %s.", profile.profile_id, ", ".join(recipients))
+        return True
+
+    app_password = re.sub(r"\s+", "", gmail_app_password or os.getenv("GMAIL_APP_PASSWORD", ""))
+    if not sender or not app_password:
+        raise ValueError("GMAIL_USER and GMAIL_APP_PASSWORD must be configured to send live search results via Gmail SMTP.")
+
+    msg = MIMEMultipart("mixed")
+    msg["Subject"] = subject
+    msg["From"] = f"Job Digest Agent <{sender}>"
+    msg["To"] = ", ".join(recipients)
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText(plain_body, "plain", "utf-8"))
+    alt.attach(MIMEText(html_body, "html", "utf-8"))
+    msg.attach(alt)
+
+    part = MIMEBase("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    part.set_payload(excel_bytes)
+    encoders.encode_base64(part)
+    part.add_header("Content-Disposition", "attachment", filename=excel_filename)
+    msg.attach(part)
+
+    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+        server.login(sender, app_password)
+        server.sendmail(sender, recipients, msg.as_string())
+
+    logger.info("[%s] Live search results delivered via Gmail SMTP to %s.", profile.profile_id, ", ".join(recipients))
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Per-Profile Pipeline & Main Entrypoint
 # ---------------------------------------------------------------------------
@@ -3119,6 +3336,50 @@ def main() -> None:
                 dry_run=dry_run,
             )
         profiles = load_supabase_profiles(supabase_client, filter_user_email=target_user_email)
+
+        if trigger_reason == "mail_live_search" and target_user_email:
+            target_criteria_id = os.getenv("TARGET_CRITERIA_ID", "").strip()
+            raw_live_json = os.getenv("LIVE_JOBS_JSON", "").strip()
+            live_items = json.loads(raw_live_json) if raw_live_json else []
+            matched_profile = next(
+                (p for p in profiles if not target_criteria_id or p.criteria_id == target_criteria_id),
+                None,
+            )
+            if matched_profile is None:
+                # Also allow emailing live results from a paused criteria owned by this user
+                all_user_rows = supabase_client.list_user_profiles(email_filter=target_user_email)
+                if all_user_rows and target_criteria_id:
+                    uid = str(all_user_rows[0]["id"])
+                    crit_rows = supabase_client._request(
+                        "GET",
+                        "/rest/v1/jd_job_criteria",
+                        params={"select": "*", "id": f"eq.{target_criteria_id}", "user_id": f"eq.{uid}"},
+                    )
+                    if isinstance(crit_rows, list) and crit_rows:
+                        c = crit_rows[0]
+                        from cloud_backend import parse_locations_json, parse_recipient_list
+
+                        matched_profile = SearchProfile(
+                            profile_id=f"sb_{target_criteria_id[:8]}",
+                            profile_name=str(c.get("name") or "Live Job Search"),
+                            recipients=parse_recipient_list(str(c.get("recipient_emails") or ""), fallback_email=target_user_email),
+                            min_match_score=int(c.get("min_match_score", 80)),
+                            green_threshold=int(c.get("high_relevance_threshold", 85)),
+                            locations=parse_locations_json(c.get("locations")),
+                            user_id=uid,
+                            criteria_id=target_criteria_id,
+                            owner_email=target_user_email,
+                        )
+            if matched_profile is None:
+                raise RuntimeError(f"Could not find criteria '{target_criteria_id}' for '{target_user_email}'.")
+
+            send_live_search_results_email(
+                profile=matched_profile,
+                raw_live_jobs=live_items if isinstance(live_items, list) else [],
+                dry_run=dry_run,
+                recipient_override=recipient_override,
+            )
+            return
 
         if trigger_reason == "first_signup" and target_user_email and not profiles:
             user_rows = supabase_client.list_user_profiles(email_filter=target_user_email)
