@@ -230,6 +230,9 @@ async function handleLiveJobSearch(request, env) {
 
   const criteriaId = String(body.criteria_id || "").trim();
   const hubFilter = String(body.hub_filter || "ALL").trim();
+  const hubFilters = Array.isArray(body.hub_filters)
+    ? body.hub_filters.map((h) => String(h || "").trim()).filter(Boolean)
+    : [];
   const freshness = FRESHNESS_TO_TPR[body.freshness] ? body.freshness : "7d";
   const keywordOverride = String(body.keyword_override || "").trim();
   const tprCode = FRESHNESS_TO_TPR[freshness];
@@ -261,10 +264,17 @@ async function handleLiveJobSearch(request, env) {
   const allActiveHubs = (Array.isArray(criteria.locations) ? criteria.locations : []).filter(
     (l) => l && l.active !== false && l.region && l.city
   );
-  const selectedHubs =
-    hubFilter !== "ALL"
-      ? allActiveHubs.filter((l) => `${l.city}, ${l.region}` === hubFilter || l.city === hubFilter)
-      : allActiveHubs.slice(0, 6);
+  let selectedHubs;
+  if (hubFilters.length > 0) {
+    const wanted = new Set(hubFilters.map((s) => s.toLowerCase()));
+    selectedHubs = allActiveHubs
+      .filter((l) => wanted.has(`${l.city}, ${l.region}`.toLowerCase()) || wanted.has(String(l.city).toLowerCase()))
+      .slice(0, 6);
+  } else if (hubFilter !== "ALL") {
+    selectedHubs = allActiveHubs.filter((l) => `${l.city}, ${l.region}` === hubFilter || l.city === hubFilter);
+  } else {
+    selectedHubs = allActiveHubs.slice(0, 6);
+  }
 
   if (!selectedHubs.length) {
     return jsonResponse({ ok: false, error: "No active hubs configured for this criteria" }, 400);

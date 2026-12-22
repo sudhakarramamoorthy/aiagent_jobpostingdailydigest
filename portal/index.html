@@ -405,10 +405,27 @@
               <select id="liveCriteriaSelect"></select>
             </div>
             <div>
-              <label for="liveHubSelect">Target City / Hub</label>
-              <select id="liveHubSelect">
-                <option value="ALL">All Active Hubs (Top 6)</option>
-              </select>
+              <label for="liveLocationToggleBtn">Preferred Job Locations</label>
+              <div id="liveLocationWrap" class="multi-select-wrap" style="width:100%;">
+                <button id="liveLocationToggleBtn" type="button" class="multi-select-btn" style="width:100%;max-width:none;">
+                  <span id="liveLocationBtnLabel">&#128205; All Active Hubs</span>
+                  <span>&#9662;</span>
+                </button>
+                <div id="liveLocationMenu" class="multi-select-menu hidden">
+                  <div class="multi-select-head">
+                    <span>Select Location(s) to Search</span>
+                    <div class="row-gap" style="gap:6px;">
+                      <button id="liveLocSelectAllBtn" type="button" class="btn btn-sm" style="padding:2px 7px;font-size:11px;">All</button>
+                      <button id="liveLocClearBtn" type="button" class="btn btn-sm" style="padding:2px 7px;font-size:11px;">Clear</button>
+                    </div>
+                  </div>
+                  <div id="liveLocationOptions" class="multi-select-list"></div>
+                  <div class="multi-select-foot">
+                    <span id="liveLocPendingCount" class="muted">All active hubs</span>
+                    <button id="liveLocApplyBtn" type="button" class="btn btn-primary btn-sm">Apply Filter</button>
+                  </div>
+                </div>
+              </div>
             </div>
             <div>
               <label for="liveFreshnessSelect">Posted Within</label>
@@ -460,12 +477,12 @@
       <div class="card">
         <div class="table-wrap" style="border:none;border-radius:0;">
           <table>
-            <thead>
+            <thead id="liveJobsTableHead">
               <tr>
-                <th>Relevance</th>
-                <th>Role &amp; Organization</th>
-                <th>Location</th>
-                <th>Posted</th>
+                <th class="th-sort sort-active" data-sort="match_score">Relevance <span class="sort-ind">&#9660;</span></th>
+                <th class="th-sort" data-sort="title">Role &amp; Organization <span class="sort-ind">&#8645;</span></th>
+                <th class="th-sort" data-sort="location">Location <span class="sort-ind">&#8645;</span></th>
+                <th class="th-sort" data-sort="posted">Posted <span class="sort-ind">&#8645;</span></th>
                 <th>Match Signal</th>
                 <th>Apply</th>
               </tr>

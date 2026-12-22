@@ -228,7 +228,10 @@
     trackedJobs: [],
     allUserJobs: [],
     trackerSelectedLocations: new Set(),
+    trackerSort: { key: "match_score", dir: "desc" },
     liveResults: [],
+    liveSelectedLocations: new Set(),
+    liveSort: { key: "match_score", dir: "desc" },
     liveMeta: null,
     liveSearching: false,
     pendingMfaFactorId: null,
@@ -1061,22 +1064,138 @@
   });
 
   // ---------------------------------------------------------------------------
+  // Reusable Table Sorting Helper (Relevant Data Columns Only)
+  // ---------------------------------------------------------------------------
+  const STATUS_SORT_RANK = { Active: 0, "About to Expire": 1, Expired: 2 };
+
+  function extractNumericComp(salaryText) {
+    const m = String(salaryText || "").replace(/,/g, "").match(/(\d+(?:\.\d+)?)/);
+    return m ? Number(m[1]) : -1;
+  }
+
+  function sortJobRows(rows, sortState) {
+    const { key, dir } = sortState || { key: "match_score", dir: "desc" };
+    const mul = dir === "asc" ? 1 : -1;
+    const copy = rows.slice();
+    copy.sort((a, b) => {
+      let cmp = 0;
+      if (key === "match_score") {
+        cmp = Number(a.match_score || 0) - Number(b.match_score || 0);
+      } else if (key === "date_added") {
+        cmp = String(a.first_seen_at || "").localeCompare(String(b.first_seen_at || ""));
+      } else if (key === "status") {
+        const ra = STATUS_SORT_RANK[a.status] ?? 9;
+        const rb = STATUS_SORT_RANK[b.status] ?? 9;
+        cmp = ra - rb;
+      } else if (key === "title") {
+        const ta = `${a.title || ""} ${a.organization || ""}`.toLowerCase();
+        const tb = `${b.title || ""} ${b.organization || ""}`.toLowerCase();
+        cmp = ta.localeCompare(tb);
+      } else if (key === "location") {
+        const la = `${a.city || a.location_detail || ""} ${a.region || ""}`.toLowerCase();
+        const lb = `${b.city || b.location_detail || ""} ${b.region || ""}`.toLowerCase();
+        cmp = la.localeCompare(lb);
+      } else if (key === "comp") {
+        const ca = extractNumericComp(a.salary_estimate);
+        const cb = extractNumericComp(b.salary_estimate);
+        cmp = ca !== cb ? ca - cb : String(a.salary_estimate || "").localeCompare(String(b.salary_estimate || ""));
+      } else if (key === "posted") {
+        const pa = String(a.posted_date || a.posted_freshness || "");
+        const pb = String(b.posted_date || b.posted_freshness || "");
+        cmp = pa.localeCompare(pb);
+      }
+      if (cmp !== 0) return cmp * mul;
+      return Number(b.match_score || 0) - Number(a.match_score || 0);
+    });
+    return copy;
+  }
+
+  function toggleSortState(sortState, clickedKey) {
+    if (sortState.key === clickedKey) {
+      sortState.dir = sortState.dir === "asc" ? "desc" : "asc";
+    } else {
+      sortState.key = clickedKey;
+      sortState.dir = ["match_score", "date_added", "comp", "posted"].includes(clickedKey) ? "desc" : "asc";
+    }
+  }
+
+  function renderSortHeaderCell(label, key, sortState) {
+    const active = sortState.key === key;
+    const arrow = !active ? "&#8645;" : sortState.dir === "asc" ? "&#9650;" : "&#9660;";
+    return `<th class="th-sort${active ? " sort-active" : ""}" data-sort="${esc(key)}">${label} <span class="sort-ind">${arrow}</span></th>`;
+  }
+
+  function updateLiveTableSortHeaders() {
+    document.querySelectorAll("#liveJobsTableHead th.th-sort").forEach((th) => {
+      const key = th.dataset.sort;
+      const active = state.liveSort.key === key;
+      th.classList.toggle("sort-active", active);
+      const ind = th.querySelector(".sort-ind");
+      if (ind) ind.innerHTML = !active ? "&#8645;" : state.liveSort.dir === "asc" ? "&#9650;" : "&#9660;";
+    });
+  }
+
+  // ---------------------------------------------------------------------------
   // Live "View Current Job Postings" Real-Time Search Page
   // ---------------------------------------------------------------------------
+  function updateLiveLocationButtonLabel() {
+    const btn = document.getElementById("liveLocationToggleBtn");
+    const lbl = document.getElementById("liveLocationBtnLabel");
+    const chosen = Array.from(state.liveSelectedLocations);
+    if (!chosen.length) {
+      lbl.textContent = "📍 All Active Hubs";
+      btn.classList.remove("active-filter");
+    } else if (chosen.length <= 2) {
+      lbl.textContent = `📍 ${chosen.map((k) => k.split(",")[0]).join(", ")}`;
+      btn.classList.add("active-filter");
+    } else {
+      lbl.textContent = `📍 ${chosen.length} Locations Selected`;
+      btn.classList.add("active-filter");
+    }
+  }
+
+  function updateLivePendingLocationCounter() {
+    const boxes = Array.from(document.querySelectorAll("#liveLocationOptions .lv-loc-cb"));
+    const checked = boxes.filter((cb) => cb.checked).length;
+    document.getElementById("liveLocPendingCount").textContent =
+      checked === 0 ? "All active hubs" : `${checked} selected (max 6 searched)`;
+  }
+
   function populateLiveHubSelector(criteriaId) {
-    const hubSel = document.getElementById("liveHubSelect");
+    const listEl = document.getElementById("liveLocationOptions");
     const crit = state.criteria.find((c) => c.id === criteriaId);
     const activeHubs = crit && Array.isArray(crit.locations)
       ? crit.locations.filter((l) => l && l.active !== false && l.region && l.city)
       : [];
 
-    hubSel.innerHTML = `<option value="ALL">All Active Hubs (Top ${Math.min(6, activeHubs.length || 6)})</option>`;
-    activeHubs.forEach((loc) => {
-      const opt = document.createElement("option");
-      opt.value = `${loc.city}, ${loc.region}`;
-      opt.textContent = `${loc.city} (${loc.region})`;
-      hubSel.appendChild(opt);
-    });
+    const validKeys = new Set(activeHubs.map((loc) => `${loc.city}, ${loc.region}`));
+    for (const k of Array.from(state.liveSelectedLocations)) {
+      if (!validKeys.has(k)) state.liveSelectedLocations.delete(k);
+    }
+
+    if (!activeHubs.length) {
+      listEl.innerHTML = `<div class="muted" style="padding:10px;text-align:center;">No active hubs configured.</div>`;
+    } else {
+      listEl.innerHTML = activeHubs
+        .map((loc) => {
+          const key = `${loc.city}, ${loc.region}`;
+          const checked = state.liveSelectedLocations.has(key) ? "checked" : "";
+          return `
+            <label class="multi-select-item">
+              <span style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <input type="checkbox" class="lv-loc-cb" value="${esc(key)}" ${checked} />
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(loc.city)} (${esc(loc.region)})</span>
+              </span>
+            </label>
+          `;
+        })
+        .join("");
+      listEl.querySelectorAll(".lv-loc-cb").forEach((cb) => {
+        cb.addEventListener("change", updateLivePendingLocationCounter);
+      });
+    }
+    updateLivePendingLocationCounter();
+    updateLiveLocationButtonLabel();
   }
 
   function initLiveSearchPage(autoRun = false) {
@@ -1085,7 +1204,9 @@
     sel.innerHTML = "";
 
     if (!state.criteria.length) {
-      document.getElementById("liveHubSelect").innerHTML = `<option value="ALL">No criteria configured</option>`;
+      state.liveSelectedLocations = new Set();
+      document.getElementById("liveLocationOptions").innerHTML = `<div class="muted" style="padding:10px;text-align:center;">No criteria configured.</div>`;
+      updateLiveLocationButtonLabel();
       document.getElementById("liveJobsTableBody").innerHTML =
         `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:28px;">Create a Job Criteria first to search live current job postings.</td></tr>`;
       return;
@@ -1146,14 +1267,22 @@
       rateBox.classList.add("hidden");
     }
 
-    const filtered = visibleBase.filter((j) => {
-      if (relFilter !== "ALL" && j.relevance_tier !== relFilter) return false;
-      if (q) {
-        const hay = `${j.title} ${j.organization} ${j.location_detail} ${j.city} ${j.region} ${j.match_note}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    const filtered = sortJobRows(
+      visibleBase.filter((j) => {
+        if (state.liveSelectedLocations.size) {
+          const jKey = formatJobLocationKey(j.city, j.region);
+          if (!state.liveSelectedLocations.has(jKey)) return false;
+        }
+        if (relFilter !== "ALL" && j.relevance_tier !== relFilter) return false;
+        if (q) {
+          const hay = `${j.title} ${j.organization} ${j.location_detail} ${j.city} ${j.region} ${j.match_note}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      }),
+      state.liveSort
+    );
+    updateLiveTableSortHeaders();
 
     state.liveFilteredResults = filtered;
     const mailBtn = document.getElementById("mailLiveSearchBtn");
@@ -1203,7 +1332,7 @@
       return;
     }
 
-    const hubFilter = document.getElementById("liveHubSelect").value || "ALL";
+    const selectedHubFilters = Array.from(state.liveSelectedLocations);
     const freshness = document.getElementById("liveFreshnessSelect").value || "7d";
     const keywordOverride = document.getElementById("liveKeywordInput").value.trim();
     const btn = document.getElementById("runLiveSearchBtn");
@@ -1277,7 +1406,7 @@
         },
         body: JSON.stringify({
           criteria_id: criteriaId,
-          hub_filter: hubFilter,
+          hub_filters: selectedHubFilters,
           freshness,
           keyword_override: keywordOverride,
         }),
@@ -1365,13 +1494,53 @@
   }
 
   document.getElementById("liveCriteriaSelect").addEventListener("change", (e) => {
+    state.liveSelectedLocations = new Set();
     populateLiveHubSelector(e.target.value);
+  });
+  document.getElementById("liveLocationToggleBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const menu = document.getElementById("liveLocationMenu");
+    if (menu.classList.contains("hidden")) {
+      document.querySelectorAll("#liveLocationOptions .lv-loc-cb").forEach((cb) => {
+        cb.checked = state.liveSelectedLocations.has(cb.value);
+      });
+      updateLivePendingLocationCounter();
+    }
+    menu.classList.toggle("hidden");
+  });
+  document.getElementById("liveLocSelectAllBtn").addEventListener("click", () => {
+    document.querySelectorAll("#liveLocationOptions .lv-loc-cb").forEach((cb) => {
+      cb.checked = true;
+    });
+    updateLivePendingLocationCounter();
+  });
+  document.getElementById("liveLocClearBtn").addEventListener("click", () => {
+    document.querySelectorAll("#liveLocationOptions .lv-loc-cb").forEach((cb) => {
+      cb.checked = false;
+    });
+    updateLivePendingLocationCounter();
+  });
+  document.getElementById("liveLocApplyBtn").addEventListener("click", () => {
+    const nextSet = new Set();
+    document.querySelectorAll("#liveLocationOptions .lv-loc-cb").forEach((cb) => {
+      if (cb.checked) nextSet.add(cb.value);
+    });
+    state.liveSelectedLocations = nextSet;
+    updateLiveLocationButtonLabel();
+    document.getElementById("liveLocationMenu").classList.add("hidden");
+    runLiveJobSearch();
   });
   document.getElementById("runLiveSearchBtn").addEventListener("click", runLiveJobSearch);
   document.getElementById("mailLiveSearchBtn").addEventListener("click", mailLiveSearchResults);
   document.getElementById("liveRelevanceFilter").addEventListener("change", renderLiveSearchResults);
   document.getElementById("liveResultSearchInput").addEventListener("input", renderLiveSearchResults);
   document.getElementById("liveHideExcluded").addEventListener("change", renderLiveSearchResults);
+  document.querySelectorAll("#liveJobsTableHead th.th-sort").forEach((th) => {
+    th.addEventListener("click", () => {
+      toggleSortState(state.liveSort, th.dataset.sort);
+      renderLiveSearchResults();
+    });
+  });
 
   // ---------------------------------------------------------------------------
   // Unified Saved Jobs & Live Expiry Tracker (All Criteria OR Single Criteria + CSV)
@@ -1528,17 +1697,20 @@
       const rawJobs = (jobsByCriteria.get(c.id) || []).filter(
         (j) => Number(j.match_score || 0) > Number(c.min_match_score || 80)
       );
-      const filteredJobs = rawJobs.filter((j) => {
-        if (activeLocSet.size && !activeLocSet.has(formatJobLocationKey(j.city, j.region))) return false;
-        if (relFilter !== "ALL" && j.relevance_tier !== relFilter) return false;
-        if (stFilter === "OPEN" && j.status === "Expired") return false;
-        if (stFilter !== "ALL" && stFilter !== "OPEN" && j.status !== stFilter) return false;
-        if (q) {
-          const hay = `${c.name} ${j.title} ${j.organization} ${j.city} ${j.region} ${j.reason}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
+      const filteredJobs = sortJobRows(
+        rawJobs.filter((j) => {
+          if (activeLocSet.size && !activeLocSet.has(formatJobLocationKey(j.city, j.region))) return false;
+          if (relFilter !== "ALL" && j.relevance_tier !== relFilter) return false;
+          if (stFilter === "OPEN" && j.status === "Expired") return false;
+          if (stFilter !== "ALL" && stFilter !== "OPEN" && j.status !== stFilter) return false;
+          if (q) {
+            const hay = `${c.name} ${j.title} ${j.organization} ${j.city} ${j.region} ${j.reason}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        }),
+        state.trackerSort
+      );
 
       filteredJobs.forEach((j) => exportList.push({ ...j, _criteria_name: c.name }));
 
@@ -1605,12 +1777,12 @@
             <table>
               <thead>
                 <tr>
-                  <th>Date Added</th>
-                  <th>Status</th>
-                  <th>Relevance</th>
-                  <th>Role &amp; Organization</th>
-                  <th>Location</th>
-                  <th>Comp &amp; Tax</th>
+                  ${renderSortHeaderCell("Date Added", "date_added", state.trackerSort)}
+                  ${renderSortHeaderCell("Status", "status", state.trackerSort)}
+                  ${renderSortHeaderCell("Relevance", "match_score", state.trackerSort)}
+                  ${renderSortHeaderCell("Role &amp; Organization", "title", state.trackerSort)}
+                  ${renderSortHeaderCell("Location", "location", state.trackerSort)}
+                  ${renderSortHeaderCell("Comp &amp; Tax", "comp", state.trackerSort)}
                   <th>Fit Summary</th>
                   <th>Apply</th>
                 </tr>
@@ -1620,6 +1792,12 @@
           </div>
         </div>
       `;
+      card.querySelectorAll("th.th-sort").forEach((th) => {
+        th.addEventListener("click", () => {
+          toggleSortState(state.trackerSort, th.dataset.sort);
+          renderTrackedJobs(false);
+        });
+      });
       card.querySelector(".ov-edit-btn").addEventListener("click", () => {
         showAppPage("criteria");
         selectCriteria(c.id);
@@ -1690,6 +1868,11 @@
     const menu = document.getElementById("trackerLocationMenu");
     if (wrap && menu && !menu.classList.contains("hidden") && !wrap.contains(e.target)) {
       menu.classList.add("hidden");
+    }
+    const liveWrap = document.getElementById("liveLocationWrap");
+    const liveMenu = document.getElementById("liveLocationMenu");
+    if (liveWrap && liveMenu && !liveMenu.classList.contains("hidden") && !liveWrap.contains(e.target)) {
+      liveMenu.classList.add("hidden");
     }
   });
 

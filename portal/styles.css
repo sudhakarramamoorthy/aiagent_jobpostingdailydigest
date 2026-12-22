@@ -426,6 +426,24 @@ th {
   font-size: 12px;
   white-space: nowrap;
 }
+th.th-sort {
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s ease;
+}
+th.th-sort:hover {
+  background: #1e293b;
+}
+.sort-ind {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 10.5px;
+  opacity: 0.45;
+}
+th.th-sort.sort-active .sort-ind {
+  opacity: 1;
+  color: #93c5fd;
+}
 td { padding: 9px 12px; border-top: 1px solid var(--slate-200); vertical-align: top; }
 .loc-table td { padding: 6px 8px; vertical-align: middle; }
 
