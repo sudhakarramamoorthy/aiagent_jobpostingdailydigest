@@ -810,6 +810,59 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
             self.assertEqual(s_w4["sent"], 0)
             self.assertEqual(len(self.state.resend_emails), 4)
 
+    def test_secondary_portal_queries_cover_naukrigulf_michaelpage_india_uae_and_europe(self) -> None:
+        prof = agent.SearchProfile(
+            profile_id="test_portals",
+            profile_name="Global Leadership",
+            recipients=["usera@gmail.com"],
+            search_keywords=["Director of IT"],
+            locations={
+                "India": ["Bengaluru", "Chennai"],
+                "UAE": ["Dubai"],
+                "UK": ["London"],
+                "Germany": ["Frankfurt"],
+                "France": ["Paris"],
+                "Netherlands": ["Amsterdam"],
+                "Switzerland": ["Zurich"],
+                "Spain": ["Madrid"],
+                "Italy": ["Milan"],
+                "Europe": ["London", "Berlin"],
+                "Remote": ["Global / Remote"],
+            },
+        )
+        queries = agent.build_secondary_portal_queries(prof)
+        joined = "\n".join(q for _, _, q in queries)
+
+        for expected_site in (
+            "site:naukrigulf.com",
+            "site:michaelpage.ae",
+            "site:michaelpage.co.in",
+            "site:michaelpage.in",
+            "site:michaelpage.co.uk",
+            "site:michaelpage.de",
+            "site:michaelpage.fr",
+            "site:michaelpage.nl",
+            "site:michaelpage.ch",
+            "site:michaelpage.es",
+            "site:michaelpage.it",
+            "site:michaelpage.be",
+            "site:michaelpage.ie",
+            "site:michaelpage.at",
+            "site:michaelpage.pl",
+            "site:michaelpage.se",
+            "site:michaelpage.pt",
+        ):
+            self.assertIn(expected_site, joined)
+
+        self.assertEqual(agent._detect_portal_source_label("https://www.naukrigulf.com/job-detail-123"), "Naukrigulf")
+        self.assertEqual(agent._detect_portal_source_label("https://www.michaelpage.co.in/job-detail/cio"), "Michael Page India")
+        self.assertEqual(agent._detect_portal_source_label("https://www.michaelpage.in/job-detail/cio"), "Michael Page India")
+        self.assertEqual(agent._detect_portal_source_label("https://www.michaelpage.ae/job-detail/head-it"), "Michael Page UAE")
+        self.assertEqual(agent._detect_portal_source_label("https://www.michaelpage.co.uk/job-detail/vp"), "Michael Page UK")
+        self.assertEqual(agent._detect_portal_source_label("https://www.michaelpage.de/job-detail/dir"), "Michael Page Germany")
+        self.assertEqual(agent._detect_portal_source_label("https://www.michaelpage.nl/job-detail/dir"), "Michael Page Netherlands")
+        self.assertEqual(agent._detect_portal_source_label("https://www.michaelpage.fr/job-detail/dir"), "Michael Page France")
+
 
 if __name__ == "__main__":
     unittest.main()

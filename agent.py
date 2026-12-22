@@ -82,18 +82,37 @@ for _noisy_logger in ("primp", "ddgs", "httpx", "httpcore"):
 # LinkedIn public search region hints
 LINKEDIN_REGION_HINTS = {
     "uae": "United Arab Emirates",
+    "united arab emirates": "United Arab Emirates",
     "saudi arabia": "Saudi Arabia",
+    "ksa": "Saudi Arabia",
     "qatar": "Qatar",
+    "kuwait": "Kuwait",
+    "oman": "Oman",
+    "bahrain": "Bahrain",
+    "middle east": "United Arab Emirates",
+    "gcc": "United Arab Emirates",
     "switzerland": "Switzerland",
     "luxembourg": "Luxembourg",
     "austria": "Austria",
     "india": "India",
     "uk": "United Kingdom",
+    "united kingdom": "United Kingdom",
     "usa": "United States",
     "us": "United States",
     "singapore": "Singapore",
     "germany": "Germany",
     "netherlands": "Netherlands",
+    "france": "France",
+    "belgium": "Belgium",
+    "ireland": "Ireland",
+    "spain": "Spain",
+    "italy": "Italy",
+    "portugal": "Portugal",
+    "poland": "Poland",
+    "sweden": "Sweden",
+    "europe": "European Union",
+    "eu": "European Union",
+    "australia": "Australia",
 }
 
 # Trusted job portal domains for secondary web search filtering
@@ -103,11 +122,14 @@ TRUSTED_JOB_DOMAINS = (
     "naukri.com/job-listings",
     "naukrigulf.com",
     "bayt.com",
+    "gulftalent.com",
     "michaelpage.",
     "robertwalters.",
     "jobs.ch/en/vacancies/detail",
     "jobs.ch/de/stellenangebote/detail",
     "jobs.lu/",
+    "karriere.at",
+    "stepstone.",
     "careers.",
     "myworkdayjobs.com",
     "greenhouse.io",
@@ -1836,37 +1858,203 @@ def _fetch_linkedin_hub_jobs(
     return collected
 
 
+# Regional secondary portal groups (split into compact clauses so search engines return deep results)
+REGIONAL_PORTAL_CLAUSES: dict[str, list[str]] = {
+    # Gulf / Middle East — Naukrigulf, Michael Page UAE/KSA, Bayt, GulfTalent, Robert Walters
+    "uae": [
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com)",
+        "(site:robertwalters.ae OR site:gulftalent.com OR site:michaelpage.com)",
+    ],
+    "united arab emirates": [
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com)",
+        "(site:robertwalters.ae OR site:gulftalent.com)",
+    ],
+    "saudi arabia": [
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:michaelpage.com.sa OR site:bayt.com)",
+        "(site:gulftalent.com OR site:robertwalters.ae)",
+    ],
+    "ksa": [
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:michaelpage.com.sa OR site:bayt.com)",
+    ],
+    "qatar": [
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+    ],
+    "kuwait": [
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+    ],
+    "oman": [
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+    ],
+    "bahrain": [
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+    ],
+    "middle east": [
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+    ],
+    "gcc": [
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+    ],
+    # India — Michael Page India (.co.in + .in), Naukri, Indeed India, Robert Walters India
+    "india": [
+        "(site:michaelpage.co.in OR site:michaelpage.in OR site:naukri.com)",
+        "(site:indeed.co.in OR site:robertwalters.co.in)",
+    ],
+    # Europe — Dedicated Michael Page Europe country sites + regional leaders
+    "uk": [
+        "(site:michaelpage.co.uk OR site:robertwalters.co.uk OR site:uk.indeed.com)",
+    ],
+    "united kingdom": [
+        "(site:michaelpage.co.uk OR site:robertwalters.co.uk OR site:uk.indeed.com)",
+    ],
+    "germany": [
+        "(site:michaelpage.de OR site:robertwalters.de OR site:de.indeed.com OR site:stepstone.de)",
+    ],
+    "switzerland": [
+        "(site:michaelpage.ch OR site:jobs.ch OR site:robertwalters.ch)",
+    ],
+    "netherlands": [
+        "(site:michaelpage.nl OR site:robertwalters.nl OR site:nl.indeed.com)",
+    ],
+    "france": [
+        "(site:michaelpage.fr OR site:robertwalters.fr OR site:fr.indeed.com)",
+    ],
+    "belgium": [
+        "(site:michaelpage.be OR site:robertwalters.be OR site:be.indeed.com)",
+    ],
+    "luxembourg": [
+        "(site:jobs.lu OR site:michaelpage.be OR site:michaelpage.lu OR site:robertwalters.lu)",
+    ],
+    "austria": [
+        "(site:michaelpage.at OR site:michaelpage.de OR site:karriere.at OR site:michaelpage.ch)",
+    ],
+    "ireland": [
+        "(site:michaelpage.ie OR site:robertwalters.ie OR site:ie.indeed.com)",
+    ],
+    "spain": [
+        "(site:michaelpage.es OR site:robertwalters.es OR site:es.indeed.com)",
+    ],
+    "italy": [
+        "(site:michaelpage.it OR site:robertwalters.it OR site:it.indeed.com)",
+    ],
+    "portugal": [
+        "(site:michaelpage.pt OR site:robertwalters.pt OR site:pt.indeed.com)",
+    ],
+    "poland": [
+        "(site:michaelpage.pl OR site:robertwalters.pl OR site:pl.indeed.com)",
+    ],
+    "sweden": [
+        "(site:michaelpage.se OR site:se.indeed.com OR site:michaelpage.nl)",
+    ],
+    "europe": [
+        "(site:michaelpage.co.uk OR site:michaelpage.de OR site:michaelpage.nl OR site:michaelpage.ch)",
+        "(site:michaelpage.fr OR site:michaelpage.be OR site:michaelpage.es OR site:michaelpage.it)",
+        "(site:michaelpage.ie OR site:michaelpage.at OR site:michaelpage.pl OR site:michaelpage.se OR site:michaelpage.pt)",
+    ],
+    "eu": [
+        "(site:michaelpage.de OR site:michaelpage.nl OR site:michaelpage.fr OR site:michaelpage.be)",
+        "(site:michaelpage.es OR site:michaelpage.it OR site:michaelpage.ie OR site:michaelpage.at OR site:michaelpage.pl OR site:michaelpage.se)",
+    ],
+    # APAC & Other Major Hubs
+    "singapore": [
+        "(site:michaelpage.com.sg OR site:robertwalters.com.sg OR site:sg.indeed.com)",
+    ],
+    "australia": [
+        "(site:michaelpage.com.au OR site:robertwalters.com.au OR site:au.indeed.com)",
+    ],
+    # Global / Remote
+    "remote": [
+        "(site:michaelpage.co.uk OR site:michaelpage.de OR site:michaelpage.nl OR site:michaelpage.co.in OR site:michaelpage.ae OR site:naukrigulf.com)",
+    ],
+}
+
+DEFAULT_SECONDARY_PORTAL_CLAUSES: list[str] = [
+    "(site:indeed.com OR site:michaelpage.com OR site:robertwalters.com)",
+]
+
+
+def _detect_portal_source_label(url: str) -> str:
+    """Return a clean human-readable source portal name for a secondary job URL."""
+    lower = (url or "").lower()
+    portal_labels = (
+        ("naukrigulf.com", "Naukrigulf"),
+        ("naukri.com", "Naukri"),
+        ("bayt.com", "Bayt"),
+        ("gulftalent.com", "GulfTalent"),
+        ("michaelpage.co.in", "Michael Page India"),
+        ("michaelpage.in", "Michael Page India"),
+        ("michaelpage.ae", "Michael Page UAE"),
+        ("michaelpage.com.sa", "Michael Page KSA"),
+        ("michaelpage.co.uk", "Michael Page UK"),
+        ("michaelpage.de", "Michael Page Germany"),
+        ("michaelpage.ch", "Michael Page Switzerland"),
+        ("michaelpage.nl", "Michael Page Netherlands"),
+        ("michaelpage.fr", "Michael Page France"),
+        ("michaelpage.be", "Michael Page Belgium"),
+        ("michaelpage.lu", "Michael Page Luxembourg"),
+        ("michaelpage.at", "Michael Page Austria"),
+        ("michaelpage.ie", "Michael Page Ireland"),
+        ("michaelpage.es", "Michael Page Spain"),
+        ("michaelpage.it", "Michael Page Italy"),
+        ("michaelpage.pt", "Michael Page Portugal"),
+        ("michaelpage.pl", "Michael Page Poland"),
+        ("michaelpage.se", "Michael Page Sweden"),
+        ("michaelpage.com.sg", "Michael Page Singapore"),
+        ("michaelpage.com.au", "Michael Page Australia"),
+        ("michaelpage.", "Michael Page"),
+        ("robertwalters.", "Robert Walters"),
+        ("jobs.ch", "Jobs.ch"),
+        ("jobs.lu", "Jobs.lu"),
+        ("karriere.at", "Karriere.at"),
+        ("stepstone.", "StepStone"),
+        ("indeed.", "Indeed"),
+        ("myworkdayjobs.com", "Workday"),
+        ("greenhouse.io", "Greenhouse"),
+        ("lever.co", "Lever"),
+        ("smartrecruiters.com", "SmartRecruiters"),
+        ("linkedin.com", "LinkedIn"),
+    )
+    for marker, label in portal_labels:
+        if marker in lower:
+            return label
+    return "Web Portal"
+
+
+def build_secondary_portal_queries(profile: SearchProfile) -> list[tuple[str, str, str]]:
+    """Build targeted secondary job-portal search queries across configured regions & hubs."""
+    base_kw = profile.search_keywords[0] if profile.search_keywords else profile.target_roles[:80]
+    queries: list[tuple[str, str, str]] = []
+
+    for region, hubs in profile.locations.items():
+        if not hubs:
+            continue
+        reg_key = region.strip().lower()
+        clauses = REGIONAL_PORTAL_CLAUSES.get(reg_key, DEFAULT_SECONDARY_PORTAL_CLAUSES)
+        if reg_key == "remote":
+            hub_clause = '"Remote"'
+        else:
+            hub_clause = " OR ".join(f'"{h.split("/")[0].strip()}"' for h in hubs[:3])
+
+        for portal_clause in clauses:
+            q = f"({base_kw}) ({hub_clause}) {portal_clause}"
+            queries.append((region, hubs[0], q))
+
+    return queries
+
+
 def _fetch_secondary_portal_jobs(profile: SearchProfile) -> list[dict[str, str]]:
-    """Supplement LinkedIn results with DDGS web search across secondary portals."""
+    """Supplement LinkedIn results with DDGS web search across regional secondary portals."""
     try:
         from ddgs import DDGS
     except ImportError:
         return []
 
-    base_kw = profile.search_keywords[0] if profile.search_keywords else profile.target_roles[:80]
-    queries: list[tuple[str, str, str]] = []
-    for region, hubs in profile.locations.items():
-        if region.strip().lower() == "remote":
-            continue
-        hub_clause = " OR ".join(f'"{h.split("/")[0].strip()}"' for h in hubs[:3])
-        if region.lower() in ("uae", "saudi arabia", "qatar"):
-            portal_clause = "(site:naukrigulf.com OR site:bayt.com OR site:michaelpage.ae OR site:robertwalters.ae)"
-        elif region.lower() == "india":
-            portal_clause = "(site:naukri.com OR site:indeed.co.in OR site:michaelpage.co.in OR site:robertwalters.co.in)"
-        elif region.lower() in ("switzerland", "luxembourg", "austria"):
-            portal_clause = "(site:jobs.ch OR site:jobs.lu OR site:michaelpage.ch OR site:robertwalters.ch)"
-        else:
-            portal_clause = "(site:indeed.com OR site:michaelpage.com OR site:robertwalters.com)"
-
-        q = f"({base_kw}) ({hub_clause}) {portal_clause}"
-        queries.append((region, hubs[0], q))
-
+    queries = build_secondary_portal_queries(profile)
     results_out: list[dict[str, str]] = []
     try:
         with DDGS() as ddgs:
             for region, default_hub, query in queries:
                 try:
-                    hits = ddgs.text(query, timelimit="w", max_results=5)
+                    hits = ddgs.text(query, timelimit="w", max_results=8)
                 except Exception as exc:
                     logger.debug("DDGS secondary query skipped for %s: %s", region, exc)
                     continue
@@ -1881,6 +2069,7 @@ def _fetch_secondary_portal_jobs(profile: SearchProfile) -> list[dict[str, str]]
                         continue
                     if "/vacancies/?" in lower_href or "-jobs-in-" in lower_href:
                         continue
+                    portal_label = _detect_portal_source_label(href)
                     results_out.append(
                         {
                             "title": title,
@@ -1888,10 +2077,10 @@ def _fetch_secondary_portal_jobs(profile: SearchProfile) -> list[dict[str, str]]
                             "region": region,
                             "city": default_hub,
                             "location_detail": f"{default_hub}, {region}",
-                            "posted_freshness": "Last 7 days · Web Portal",
+                            "posted_freshness": f"Last 7 days · {portal_label}",
                             "apply_url": href,
                             "snippet": snippet[:350],
-                            "source": "Web Portal",
+                            "source": portal_label,
                         }
                     )
     except Exception as exc:
