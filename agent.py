@@ -2956,6 +2956,399 @@ def send_welcome_first_digest_email(
     return True
 
 
+MAX_CRITERIA_REMINDERS = 3
+CRITERIA_REMINDER_INTERVAL = timedelta(days=7) - timedelta(hours=2)
+
+
+def _parse_iso_utc(raw: Any) -> datetime | None:
+    """Parse an ISO-8601 timestamp string into a timezone-aware UTC datetime."""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def build_criteria_reminder_html(
+    user_email: str,
+    reminder_number: int,
+    full_name: str = "",
+    portal_url: str = "https://dailyjobposting.sudhakar-ramamoorthy.workers.dev",
+) -> str:
+    """Render a gentle weekly reminder HTML email encouraging users to create their first job criteria."""
+    step_num = max(1, min(MAX_CRITERIA_REMINDERS, int(reminder_number)))
+    safe_name = html.escape(full_name.strip() or user_email.split("@")[0])
+    safe_url = html.escape(portal_url, quote=True)
+
+    if step_num == 1:
+        headline = "Ready to start receiving daily AI-matched job updates?"
+        intro_text = (
+            "We noticed you signed up for Job Digest Portal, and you haven't set up a job search criteria yet. "
+            "It takes less than two minutes to create one so our AI scout can start sending tailored daily job alerts to your inbox."
+        )
+        badge_text = "Gentle Reminder 1 of 3"
+        footer_note = "Once you create your first job criteria, these setup reminders stop automatically."
+    elif step_num == 2:
+        headline = "Your daily job scout is waiting for your role preferences"
+        intro_text = (
+            "Just a quick, friendly check-in—your account still has no active job search criteria configured. "
+            "Add your target roles, preferred locations, and keywords to start receiving curated High Relevance and Medium Relevance openings automatically."
+        )
+        badge_text = "Gentle Reminder 2 of 3"
+        footer_note = "Create a job criteria anytime to disable these reminders and activate your daily digest."
+    else:
+        headline = "Final reminder to activate your personalized job updates"
+        intro_text = (
+            "This is our final gentle reminder to help you get started on Job Digest Portal. "
+            "Whenever you're ready to receive automated job postings matched to your career goals, simply log in and add your first job criteria."
+        )
+        badge_text = "Final Reminder (3 of 3)"
+        footer_note = "This is the last setup reminder we will send—no further reminder emails will be sent unless you activate a criteria."
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Job Digest Portal — Set Up Your Job Criteria</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f1f5f9;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:620px;background-color:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 14px rgba(15,23,42,0.08);">
+          <tr>
+            <td style="background-color:#0f172a;padding:24px;color:#ffffff;">
+              <div style="font-size:11px;font-weight:700;letter-spacing:1.1px;text-transform:uppercase;color:#93c5fd;margin-bottom:6px;">
+                {html.escape(badge_text)}
+              </div>
+              <h1 style="margin:0;font-size:20px;font-weight:700;line-height:1.3;color:#ffffff;">
+                {html.escape(headline)}
+              </h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px;">
+              <p style="margin:0 0 14px 0;font-size:14.5px;line-height:1.6;color:#1e293b;">
+                Hi {safe_name},
+              </p>
+              <p style="margin:0 0 16px 0;font-size:14px;line-height:1.6;color:#334155;">
+                {html.escape(intro_text)}
+              </p>
+
+              <div style="padding:14px 16px;background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #2563eb;border-radius:8px;margin-bottom:20px;">
+                <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-bottom:6px;">3 Quick Steps to Get Started</div>
+                <ol style="margin:0;padding-left:18px;font-size:13px;line-height:1.65;color:#334155;">
+                  <li>Sign in to <strong>Job Digest Portal</strong> with your registered email.</li>
+                  <li>Open <strong>Configure Job Search Criteria</strong> (or pick a 1-click template under <strong>How to Use</strong>).</li>
+                  <li>Save your criteria to trigger your first personalized digest and start receiving regular job updates.</li>
+                </ol>
+              </div>
+
+              <div style="text-align:center;margin:20px 0 8px 0;">
+                <a href="{safe_url}" target="_blank" rel="noopener noreferrer"
+                   style="display:inline-block;background-color:#16a34a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:11px 22px;border-radius:8px;">
+                  Create Your Job Criteria &rarr;
+                </a>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 24px;font-size:12px;line-height:1.5;color:#64748b;">
+              {html.escape(footer_note)}<br>
+              Job Digest Portal &bull; Automated AI Career Intelligence
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+
+
+def build_criteria_reminder_plaintext(
+    user_email: str,
+    reminder_number: int,
+    full_name: str = "",
+    portal_url: str = "https://dailyjobposting.sudhakar-ramamoorthy.workers.dev",
+) -> str:
+    """Plain-text fallback for the gentle weekly missing-criteria reminder email."""
+    step_num = max(1, min(MAX_CRITERIA_REMINDERS, int(reminder_number)))
+    name = full_name.strip() or user_email.split("@")[0]
+    if step_num == 1:
+        opening = (
+            "We noticed you signed up for Job Digest Portal, and you haven't created a job search criteria yet. "
+            "Setting up your first criteria takes less than two minutes so you can start receiving regular daily updates on matching jobs posted."
+        )
+        closing = "Reminder 1 of 3. Once you create a job criteria, these reminders are disabled automatically."
+    elif step_num == 2:
+        opening = (
+            "Just a friendly check-in—your account still has 0 active job search criteria configured. "
+            "Add your target roles, preferred locations, and keywords to begin receiving curated High Relevance and Medium Relevance job updates."
+        )
+        closing = "Reminder 2 of 3. Create a job criteria anytime to stop these reminders and activate your daily digest."
+    else:
+        opening = (
+            "This is our final gentle reminder to help you get started on Job Digest Portal. "
+            "Whenever you are ready to receive regular automated updates on newly posted jobs, simply log in and add your first job criteria."
+        )
+        closing = "Final Reminder (3 of 3). We will not send any further setup reminder emails after this."
+
+    return "\n".join(
+        [
+            f"Hi {name},",
+            "",
+            opening,
+            "",
+            "How to get started in 2 minutes:",
+            f"1. Open Job Digest Portal: {portal_url}",
+            "2. Go to 'Configure Job Search Criteria' (or choose a quick-start template under 'How to Use').",
+            "3. Save your criteria to start receiving regular matching job updates in your inbox.",
+            "",
+            closing,
+            "-- Job Digest Portal",
+        ]
+    )
+
+
+def send_criteria_setup_reminder_email(
+    user_email: str,
+    reminder_number: int,
+    full_name: str = "",
+    *,
+    portal_url: str | None = None,
+    gmail_user: str | None = None,
+    gmail_app_password: str | None = None,
+    resend_api_key: str | None = None,
+    resend_from: str | None = None,
+    email_provider: str | None = None,
+    dry_run: bool = False,
+    recipient_override: list[str] | None = None,
+) -> bool:
+    """Send a gentle weekly reminder email (1..3) encouraging the user to create their first job criteria."""
+    step_num = max(1, min(MAX_CRITERIA_REMINDERS, int(reminder_number)))
+    resolved_portal = (
+        portal_url
+        or os.getenv("PORTAL_PUBLIC_URL", "https://dailyjobposting.sudhakar-ramamoorthy.workers.dev")
+    ).strip()
+    recipients = list(recipient_override) if recipient_override else [user_email.strip()]
+    if not recipients or not recipients[0]:
+        return False
+
+    subject_map = {
+        1: "Job Digest Portal — Quick Reminder to Set Up Your First Job Criteria",
+        2: "Job Digest Portal — Start Receiving Regular AI-Matched Job Updates",
+        3: "Job Digest Portal — Final Reminder to Activate Your Job Digest",
+    }
+    subject = subject_map[step_num]
+    html_body = build_criteria_reminder_html(
+        user_email=user_email,
+        reminder_number=step_num,
+        full_name=full_name,
+        portal_url=resolved_portal,
+    )
+    plain_body = build_criteria_reminder_plaintext(
+        user_email=user_email,
+        reminder_number=step_num,
+        full_name=full_name,
+        portal_url=resolved_portal,
+    )
+    provider = _resolve_email_provider(email_provider=email_provider, resend_api_key=resend_api_key)
+
+    if dry_run:
+        logger.info(
+            "DRY_RUN: would send missing-criteria reminder #%d/%d via %s | subject='%s' | to=%s",
+            step_num,
+            MAX_CRITERIA_REMINDERS,
+            provider.upper(),
+            subject,
+            ", ".join(recipients),
+        )
+        return True
+
+    if provider == "resend":
+        from cloud_backend import send_email_via_resend
+
+        api_key = (resend_api_key if resend_api_key is not None else os.getenv("RESEND_API_KEY", "")).strip()
+        from_addr = (resend_from or os.getenv("RESEND_FROM", "")).strip() or "Job Digest Agent <onboarding@resend.dev>"
+        send_email_via_resend(
+            api_key=api_key,
+            from_address=from_addr,
+            recipients=recipients,
+            subject=subject,
+            html_body=html_body,
+            plain_body=plain_body,
+            api_url=os.getenv("RESEND_API_URL", "https://api.resend.com/emails").strip(),
+        )
+        logger.info(
+            "Missing-criteria reminder #%d/%d delivered via Resend to %s.",
+            step_num,
+            MAX_CRITERIA_REMINDERS,
+            ", ".join(recipients),
+        )
+        return True
+
+    sender = (gmail_user or os.getenv("GMAIL_USER", "")).strip()
+    app_password = re.sub(r"\s+", "", gmail_app_password or os.getenv("GMAIL_APP_PASSWORD", ""))
+    if not sender or not app_password:
+        raise ValueError("GMAIL_USER and GMAIL_APP_PASSWORD must be configured to send reminder emails via Gmail SMTP.")
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = f"Job Digest Portal <{sender}>"
+    msg["To"] = ", ".join(recipients)
+    msg.attach(MIMEText(plain_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+        server.login(sender, app_password)
+        server.sendmail(sender, recipients, msg.as_string())
+
+    logger.info(
+        "Missing-criteria reminder #%d/%d delivered via Gmail SMTP to %s.",
+        step_num,
+        MAX_CRITERIA_REMINDERS,
+        ", ".join(recipients),
+    )
+    return True
+
+
+def process_missing_criteria_reminders(
+    supabase_client: Any,
+    *,
+    now_utc: datetime | None = None,
+    dry_run: bool = False,
+    recipient_override: list[str] | None = None,
+    email_provider: str | None = None,
+    resend_api_key: str | None = None,
+    resend_from: str | None = None,
+    gmail_user: str | None = None,
+    gmail_app_password: str | None = None,
+    portal_url: str | None = None,
+) -> dict[str, int]:
+    """Send up to 3 weekly gentle reminders to users with 0 created/active job criteria.
+
+    - Checks all profiles in `jd_user_profiles` against `jd_job_criteria`.
+    - If a user has created at least 1 job criteria (or has active criteria > 0), disables reminders.
+    - Otherwise sends at most 3 reminders spaced 1 week apart (Week 1, Week 2, Week 3 after signup).
+    - Automatically disables reminders once the 3rd reminder is sent.
+    """
+    stats = {"checked": 0, "sent": 0, "disabled": 0, "skipped": 0, "errors": 0}
+    profiles = supabase_client.list_profiles_for_criteria_reminders()
+    if profiles is None:
+        return stats
+
+    all_criteria = supabase_client.list_all_criteria_summary()
+    total_criteria_by_user: dict[str, int] = {}
+    active_criteria_by_user: dict[str, int] = {}
+    for row in all_criteria:
+        uid = str(row.get("user_id") or "").strip()
+        if not uid:
+            continue
+        total_criteria_by_user[uid] = total_criteria_by_user.get(uid, 0) + 1
+        if row.get("active") is True:
+            active_criteria_by_user[uid] = active_criteria_by_user.get(uid, 0) + 1
+
+    now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+
+    for profile in profiles:
+        stats["checked"] += 1
+        uid = str(profile.get("id") or "").strip()
+        email = str(profile.get("email") or "").strip()
+        full_name = str(profile.get("full_name") or "").strip()
+        if not uid or not email or "@" not in email:
+            stats["skipped"] += 1
+            continue
+
+        reminder_count = int(profile.get("criteria_reminder_count") or 0)
+        reminder_disabled = bool(profile.get("criteria_reminder_disabled"))
+        total_crit = total_criteria_by_user.get(uid, 0)
+        active_crit = active_criteria_by_user.get(uid, 0)
+
+        # User already created a job criteria (or has active criteria) -> disable reminders permanently
+        if total_crit > 0 or active_crit > 0:
+            if not reminder_disabled:
+                if not dry_run:
+                    try:
+                        supabase_client.update_user_profile(uid, {"criteria_reminder_disabled": True})
+                    except Exception as exc:
+                        logger.warning("Could not disable criteria reminders for %s: %s", email, exc)
+                stats["disabled"] += 1
+            else:
+                stats["skipped"] += 1
+            continue
+
+        # Already disabled or reached the 3-reminder cap
+        if reminder_disabled or reminder_count >= MAX_CRITERIA_REMINDERS:
+            if not reminder_disabled and reminder_count >= MAX_CRITERIA_REMINDERS and not dry_run:
+                try:
+                    supabase_client.update_user_profile(uid, {"criteria_reminder_disabled": True})
+                except Exception as exc:
+                    logger.warning("Could not mark completed reminders disabled for %s: %s", email, exc)
+            stats["skipped"] += 1
+            continue
+
+        # Weekly cadence check: 7 days since signup (for #1) or 7 days since previous reminder (for #2, #3)
+        reference_dt = (
+            _parse_iso_utc(profile.get("last_criteria_reminder_at"))
+            if reminder_count > 0
+            else _parse_iso_utc(profile.get("created_at"))
+        )
+        if reference_dt is None or (now - reference_dt) < CRITERIA_REMINDER_INTERVAL:
+            stats["skipped"] += 1
+            continue
+
+        next_reminder_num = reminder_count + 1
+        try:
+            delivered = send_criteria_setup_reminder_email(
+                user_email=email,
+                reminder_number=next_reminder_num,
+                full_name=full_name,
+                portal_url=portal_url,
+                gmail_user=gmail_user,
+                gmail_app_password=gmail_app_password,
+                resend_api_key=resend_api_key,
+                resend_from=resend_from,
+                email_provider=email_provider,
+                dry_run=dry_run,
+                recipient_override=recipient_override,
+            )
+            if delivered:
+                if not dry_run:
+                    patch: dict[str, Any] = {
+                        "criteria_reminder_count": next_reminder_num,
+                        "last_criteria_reminder_at": now.isoformat(timespec="seconds"),
+                    }
+                    if next_reminder_num >= MAX_CRITERIA_REMINDERS:
+                        patch["criteria_reminder_disabled"] = True
+                    supabase_client.update_user_profile(uid, patch)
+                stats["sent"] += 1
+            else:
+                stats["skipped"] += 1
+        except Exception as exc:
+            logger.warning("Failed to send missing-criteria reminder #%d to %s: %s", next_reminder_num, email, exc)
+            stats["errors"] += 1
+
+    logger.info(
+        "Missing-criteria reminder sweep | checked=%d | sent=%d | auto_disabled=%d | skipped=%d | errors=%d",
+        stats["checked"],
+        stats["sent"],
+        stats["disabled"],
+        stats["skipped"],
+        stats["errors"],
+    )
+    return stats
+
+
 def mask_email_address(email: str) -> str:
     """Mask an email address for privacy, showing only a few characters (e.g. jo***@g***.com)."""
     cleaned = (email or "").strip()
@@ -3456,6 +3849,19 @@ def main() -> None:
                 supabase_client=supabase_client,
                 dry_run=dry_run,
             )
+
+        # Send weekly gentle reminders (up to 3 total) to registered users with 0 created/active job criteria
+        force_reminders = os.getenv("FORCE_CRITERIA_REMINDERS", "false").strip().lower() in ("1", "true", "yes")
+        if (trigger_reason == "scheduled" and not target_user_email) or force_reminders:
+            try:
+                process_missing_criteria_reminders(
+                    supabase_client=supabase_client,
+                    dry_run=dry_run,
+                    recipient_override=recipient_override,
+                )
+            except Exception as exc:
+                logger.warning("Missing-criteria weekly reminder sweep failed (non-blocking): %s", exc)
+
         profiles = load_supabase_profiles(supabase_client, filter_user_email=target_user_email)
 
         if trigger_reason == "mail_live_search" and target_user_email:

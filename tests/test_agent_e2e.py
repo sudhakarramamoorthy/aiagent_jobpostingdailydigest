@@ -673,6 +673,143 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
             self.assertEqual(wb.sheetnames, ["Job Listings", "Summary"])
             self.assertEqual(wb["Job Listings"].max_row, 3)
 
+    def test_missing_criteria_weekly_reminders_cap_and_auto_disable(self) -> None:
+        base_signup = datetime(2026, 12, 1, 4, 30, 0, tzinfo=timezone.utc)
+        # Add two zero-criteria users:
+        # - uid-c stays at 0 criteria across 4 weeks (must receive exactly 3 weekly reminders then stop)
+        # - uid-d receives Reminder #1 on Week 1, then creates a criteria before Week 2 (must auto-disable)
+        self.state.profiles.extend(
+            [
+                {
+                    "id": "uid-c",
+                    "email": "inactive.user@gmail.com",
+                    "full_name": "Inactive User",
+                    "onboarding_completed": False,
+                    "is_master_user": False,
+                    "max_criteria_limit": 5,
+                    "created_at": base_signup.isoformat(),
+                    "criteria_reminder_count": 0,
+                    "last_criteria_reminder_at": None,
+                    "criteria_reminder_disabled": False,
+                },
+                {
+                    "id": "uid-d",
+                    "email": "early.adopter@gmail.com",
+                    "full_name": "Early Adopter",
+                    "onboarding_completed": False,
+                    "is_master_user": False,
+                    "max_criteria_limit": 5,
+                    "created_at": base_signup.isoformat(),
+                    "criteria_reminder_count": 0,
+                    "last_criteria_reminder_at": None,
+                    "criteria_reminder_disabled": False,
+                },
+            ]
+        )
+        # Ensure existing users have reminder defaults populated
+        for p in self.state.profiles[:2]:
+            p.setdefault("created_at", base_signup.isoformat())
+            p.setdefault("criteria_reminder_count", 0)
+            p.setdefault("last_criteria_reminder_at", None)
+            p.setdefault("criteria_reminder_disabled", False)
+
+        env_patch = {
+            "RESEND_API_KEY": "re_ci_test_key",
+            "RESEND_API_URL": f"{self.base_url}/resend/emails",
+            "RESEND_FROM": "Job Digest Agent <onboarding@resend.dev>",
+            "EMAIL_PROVIDER": "resend",
+        }
+        with patch.dict(os.environ, env_patch, clear=False):
+            # Day 3 (< 1 week): existing criteria owners get auto-disabled, zero-criteria users not yet due
+            s_day3 = agent.process_missing_criteria_reminders(
+                self.sb,
+                now_utc=base_signup + timedelta(days=3),
+                dry_run=False,
+            )
+            self.assertEqual(s_day3["sent"], 0)
+            self.assertEqual(s_day3["disabled"], 2)
+            self.assertEqual(len(self.state.resend_emails), 0)
+            self.assertTrue(self.state.profiles[0]["criteria_reminder_disabled"])
+            self.assertTrue(self.state.profiles[1]["criteria_reminder_disabled"])
+
+            # Day 7 (Week 1) DRY_RUN: must not send or mutate counts
+            s_w1_dry = agent.process_missing_criteria_reminders(
+                self.sb,
+                now_utc=base_signup + timedelta(days=7),
+                dry_run=True,
+            )
+            self.assertEqual(s_w1_dry["sent"], 2)
+            self.assertEqual(len(self.state.resend_emails), 0)
+            self.assertEqual(self.state.profiles[2]["criteria_reminder_count"], 0)
+
+            # Day 7 (Week 1) LIVE: sends Reminder #1 to both zero-criteria users
+            s_w1 = agent.process_missing_criteria_reminders(
+                self.sb,
+                now_utc=base_signup + timedelta(days=7),
+                dry_run=False,
+            )
+            self.assertEqual(s_w1["sent"], 2)
+            self.assertEqual(len(self.state.resend_emails), 2)
+            self.assertEqual(self.state.resend_emails[0]["to"], ["inactive.user@gmail.com"])
+            self.assertIn("Reminder 1 of 3", self.state.resend_emails[0]["text"])
+            self.assertEqual(self.state.profiles[2]["criteria_reminder_count"], 1)
+            self.assertFalse(self.state.profiles[2]["criteria_reminder_disabled"])
+
+            # Day 10 (mid-week): weekly cooldown must block duplicate reminders
+            s_day10 = agent.process_missing_criteria_reminders(
+                self.sb,
+                now_utc=base_signup + timedelta(days=10),
+                dry_run=False,
+            )
+            self.assertEqual(s_day10["sent"], 0)
+            self.assertEqual(len(self.state.resend_emails), 2)
+
+            # Before Week 2, uid-d creates a job criteria -> must auto-disable reminders for uid-d
+            self.state.criteria.append(
+                {
+                    "id": "cid-d1",
+                    "user_id": "uid-d",
+                    "name": "Product Leadership",
+                    "active": True,
+                }
+            )
+
+            # Day 14 (Week 2): only uid-c gets Reminder #2; uid-d is auto-disabled with no email
+            s_w2 = agent.process_missing_criteria_reminders(
+                self.sb,
+                now_utc=base_signup + timedelta(days=14),
+                dry_run=False,
+            )
+            self.assertEqual(s_w2["sent"], 1)
+            self.assertEqual(s_w2["disabled"], 1)
+            self.assertEqual(len(self.state.resend_emails), 3)
+            self.assertEqual(self.state.resend_emails[2]["to"], ["inactive.user@gmail.com"])
+            self.assertIn("Reminder 2 of 3", self.state.resend_emails[2]["text"])
+            self.assertEqual(self.state.profiles[2]["criteria_reminder_count"], 2)
+            self.assertTrue(self.state.profiles[3]["criteria_reminder_disabled"])
+
+            # Day 21 (Week 3): uid-c gets Final Reminder (#3) and gets disabled automatically
+            s_w3 = agent.process_missing_criteria_reminders(
+                self.sb,
+                now_utc=base_signup + timedelta(days=21),
+                dry_run=False,
+            )
+            self.assertEqual(s_w3["sent"], 1)
+            self.assertEqual(len(self.state.resend_emails), 4)
+            self.assertEqual(self.state.resend_emails[3]["to"], ["inactive.user@gmail.com"])
+            self.assertIn("Final Reminder (3 of 3)", self.state.resend_emails[3]["text"])
+            self.assertEqual(self.state.profiles[2]["criteria_reminder_count"], 3)
+            self.assertTrue(self.state.profiles[2]["criteria_reminder_disabled"])
+
+            # Day 28 (Week 4): hard cap reached — 0 emails sent forever after
+            s_w4 = agent.process_missing_criteria_reminders(
+                self.sb,
+                now_utc=base_signup + timedelta(days=28),
+                dry_run=False,
+            )
+            self.assertEqual(s_w4["sent"], 0)
+            self.assertEqual(len(self.state.resend_emails), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

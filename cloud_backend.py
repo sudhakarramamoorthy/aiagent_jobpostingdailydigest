@@ -221,6 +221,42 @@ class SupabaseClient:
         rows = self._request("GET", "/rest/v1/jd_job_criteria", params=params)
         return rows if isinstance(rows, list) else []
 
+    def list_all_criteria_summary(self) -> list[dict[str, Any]]:
+        """Fetch lightweight `(id, user_id, active)` rows across all users for reminder checks."""
+        rows = self._request(
+            "GET",
+            "/rest/v1/jd_job_criteria",
+            params={"select": "id,user_id,active", "limit": "5000"},
+        )
+        return rows if isinstance(rows, list) else []
+
+    def list_profiles_for_criteria_reminders(self) -> list[dict[str, Any]] | None:
+        """Fetch profile reminder-tracking fields; returns None gracefully if columns aren't migrated yet."""
+        try:
+            rows = self._request(
+                "GET",
+                "/rest/v1/jd_user_profiles",
+                params={
+                    "select": (
+                        "id,email,full_name,created_at,"
+                        "criteria_reminder_count,last_criteria_reminder_at,criteria_reminder_disabled"
+                    ),
+                    "order": "created_at.asc",
+                    "limit": "5000",
+                },
+            )
+            return rows if isinstance(rows, list) else []
+        except RuntimeError as exc:
+            err_text = str(exc).lower()
+            if "http 400" in err_text or "does not exist" in err_text or "42703" in err_text:
+                logger.warning(
+                    "Criteria reminder columns not yet added to jd_user_profiles in Supabase; "
+                    "skipping reminder checks until schema migration is applied. (%s)",
+                    exc,
+                )
+                return None
+            raise
+
     def insert_criteria_row(self, row: dict[str, Any]) -> dict[str, Any]:
         """Insert a single row into `jd_job_criteria` and return the created record."""
         res = self._request(

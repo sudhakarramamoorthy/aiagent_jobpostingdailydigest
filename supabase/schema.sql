@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS public.jd_user_profiles (
     welcome_digest_sent BOOLEAN NOT NULL DEFAULT FALSE,
     first_criteria_digest_sent BOOLEAN NOT NULL DEFAULT FALSE,
     is_master_user BOOLEAN NOT NULL DEFAULT FALSE,
+    criteria_reminder_count INTEGER NOT NULL DEFAULT 0 CHECK (criteria_reminder_count BETWEEN 0 AND 3),
+    last_criteria_reminder_at TIMESTAMPTZ,
+    criteria_reminder_disabled BOOLEAN NOT NULL DEFAULT FALSE,
     max_criteria_limit INTEGER NOT NULL DEFAULT 5 CHECK (max_criteria_limit BETWEEN 1 AND 50),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -31,6 +34,12 @@ ALTER TABLE public.jd_user_profiles
     ADD COLUMN IF NOT EXISTS first_criteria_digest_sent BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.jd_user_profiles
     ADD COLUMN IF NOT EXISTS is_master_user BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.jd_user_profiles
+    ADD COLUMN IF NOT EXISTS criteria_reminder_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.jd_user_profiles
+    ADD COLUMN IF NOT EXISTS last_criteria_reminder_at TIMESTAMPTZ;
+ALTER TABLE public.jd_user_profiles
+    ADD COLUMN IF NOT EXISTS criteria_reminder_disabled BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- -----------------------------------------------------------------------------
 -- 2. Per-User Job Search Criteria (User A sees only A's; User B sees only B's)
@@ -188,6 +197,35 @@ DROP TRIGGER IF EXISTS trg_jd_enforce_criteria_quota ON public.jd_job_criteria;
 CREATE TRIGGER trg_jd_enforce_criteria_quota
     BEFORE INSERT ON public.jd_job_criteria
     FOR EACH ROW EXECUTE FUNCTION public.jd_enforce_criteria_quota();
+
+-- Automatically disable missing-criteria reminder emails once a user creates any job criteria
+CREATE OR REPLACE FUNCTION public.jd_disable_criteria_reminder_on_insert()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    UPDATE public.jd_user_profiles
+    SET criteria_reminder_disabled = TRUE
+    WHERE id = NEW.user_id
+      AND criteria_reminder_disabled = FALSE;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_jd_disable_criteria_reminder ON public.jd_job_criteria;
+CREATE TRIGGER trg_jd_disable_criteria_reminder
+    AFTER INSERT ON public.jd_job_criteria
+    FOR EACH ROW EXECUTE FUNCTION public.jd_disable_criteria_reminder_on_insert();
+
+-- Backfill: disable reminders for existing users who already created at least one job criteria
+UPDATE public.jd_user_profiles p
+SET criteria_reminder_disabled = TRUE
+WHERE p.criteria_reminder_disabled = FALSE
+  AND EXISTS (
+      SELECT 1 FROM public.jd_job_criteria c WHERE c.user_id = p.id
+  );
 
 -- -----------------------------------------------------------------------------
 -- 5. Strict Row-Level Security (RLS) — Multi-Tenant Isolation
