@@ -492,20 +492,40 @@
       </div>
 
       <div class="row-gap" style="margin-bottom:14px;">
-        <select id="trackerCriteriaSelect" style="width:260px;"></select>
-        <select id="trackerRelevanceFilter" style="width:180px;">
+        <select id="trackerCriteriaSelect" style="width:240px;"></select>
+        <div id="trackerLocationWrap" class="multi-select-wrap">
+          <button id="trackerLocationToggleBtn" type="button" class="multi-select-btn">
+            <span id="trackerLocationBtnLabel">&#128205; All Locations</span>
+            <span>&#9662;</span>
+          </button>
+          <div id="trackerLocationMenu" class="multi-select-menu hidden">
+            <div class="multi-select-head">
+              <span>Filter by Location(s)</span>
+              <div class="row-gap" style="gap:6px;">
+                <button id="trackerLocSelectAllBtn" type="button" class="btn btn-sm" style="padding:2px 7px;font-size:11px;">All</button>
+                <button id="trackerLocClearBtn" type="button" class="btn btn-sm" style="padding:2px 7px;font-size:11px;">Clear</button>
+              </div>
+            </div>
+            <div id="trackerLocationOptions" class="multi-select-list"></div>
+            <div class="multi-select-foot">
+              <span id="trackerLocPendingCount" class="muted">All locations</span>
+              <button id="trackerLocApplyBtn" type="button" class="btn btn-primary btn-sm">Apply Filter</button>
+            </div>
+          </div>
+        </div>
+        <select id="trackerRelevanceFilter" style="width:175px;">
           <option value="ALL">All Relevance Tiers</option>
           <option value="High Relevance">High Relevance Only</option>
           <option value="Medium Relevance">Medium Relevance Only</option>
         </select>
-        <select id="trackerStatusFilter" style="width:170px;">
+        <select id="trackerStatusFilter" style="width:165px;">
           <option value="OPEN">Open Roles Only</option>
           <option value="ALL">All Statuses</option>
           <option value="Active">Active Only</option>
           <option value="About to Expire">About to Expire</option>
           <option value="Expired">Expired</option>
         </select>
-        <input type="text" id="trackerSearchInput" placeholder="Search role, company, city..." style="width:230px;" />
+        <input type="text" id="trackerSearchInput" placeholder="Search role, company, city..." style="width:210px;" />
       </div>
 
       <div class="kpi-grid">

@@ -280,6 +280,9 @@ class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
             "mailLiveSearchBtn",
             "page-jobs",
             "trackerCardsContainer",
+            "trackerLocationToggleBtn",
+            "trackerLocationOptions",
+            "trackerLocApplyBtn",
             "firstDigestBanner",
         ):
             self.assertIn(f'id="{expected_id}"', index_html)

@@ -227,6 +227,7 @@
     isNewCriteria: false,
     trackedJobs: [],
     allUserJobs: [],
+    trackerSelectedLocations: new Set(),
     liveResults: [],
     liveMeta: null,
     liveSearching: false,
@@ -1375,16 +1376,85 @@
   // ---------------------------------------------------------------------------
   // Unified Saved Jobs & Live Expiry Tracker (All Criteria OR Single Criteria + CSV)
   // ---------------------------------------------------------------------------
+  function formatJobLocationKey(city, region) {
+    const c = String(city || "").trim();
+    const r = String(region || "").trim();
+    if (c && r) return `${c}, ${r}`;
+    return c || r || "Unspecified";
+  }
+
+  function updateTrackerLocationButtonLabel() {
+    const btn = document.getElementById("trackerLocationToggleBtn");
+    const lbl = document.getElementById("trackerLocationBtnLabel");
+    const chosen = Array.from(state.trackerSelectedLocations);
+    if (!chosen.length) {
+      lbl.textContent = "📍 All Locations";
+      btn.classList.remove("active-filter");
+    } else if (chosen.length <= 2) {
+      lbl.textContent = `📍 ${chosen.map((k) => k.split(",")[0]).join(", ")}`;
+      btn.classList.add("active-filter");
+    } else {
+      lbl.textContent = `📍 ${chosen.length} Locations Selected`;
+      btn.classList.add("active-filter");
+    }
+  }
+
+  function updatePendingLocationCounter() {
+    const boxes = Array.from(document.querySelectorAll("#trackerLocationOptions .tl-loc-cb"));
+    const checked = boxes.filter((cb) => cb.checked).length;
+    document.getElementById("trackerLocPendingCount").textContent =
+      checked === 0 ? "All locations" : `${checked} selected`;
+  }
+
+  function populateTrackerLocationOptions(scopedQualifying) {
+    const counts = new Map();
+    scopedQualifying.forEach((j) => {
+      const key = formatJobLocationKey(j.city, j.region);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+
+    const sortedKeys = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b));
+    // Prune any previously selected location not in the current scope
+    for (const locKey of Array.from(state.trackerSelectedLocations)) {
+      if (!counts.has(locKey)) state.trackerSelectedLocations.delete(locKey);
+    }
+
+    const listEl = document.getElementById("trackerLocationOptions");
+    if (!sortedKeys.length) {
+      listEl.innerHTML = `<div class="muted" style="padding:10px;text-align:center;">No saved job locations yet.</div>`;
+    } else {
+      listEl.innerHTML = sortedKeys
+        .map((key) => {
+          const checked = state.trackerSelectedLocations.has(key) ? "checked" : "";
+          return `
+            <label class="multi-select-item">
+              <span style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <input type="checkbox" class="tl-loc-cb" value="${esc(key)}" ${checked} />
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(key)}</span>
+              </span>
+              <span class="badge b-blue">${counts.get(key)}</span>
+            </label>
+          `;
+        })
+        .join("");
+      listEl.querySelectorAll(".tl-loc-cb").forEach((cb) => {
+        cb.addEventListener("change", updatePendingLocationCounter);
+      });
+    }
+    updatePendingLocationCounter();
+    updateTrackerLocationButtonLabel();
+  }
+
   async function loadJobsForSelectedTracker() {
     try {
       state.allUserJobs = await fetchAllUserTrackedJobs();
-      renderTrackedJobs();
+      renderTrackedJobs(true);
     } catch (err) {
       toast(err.message, "error");
     }
   }
 
-  function renderTrackedJobs() {
+  function renderTrackedJobs(rebuildLocations = false) {
     const selVal = document.getElementById("trackerCriteriaSelect").value || "ALL";
     const relFilter = document.getElementById("trackerRelevanceFilter").value;
     const stFilter = document.getElementById("trackerStatusFilter").value;
@@ -1410,15 +1480,25 @@
       });
     });
 
-    document.getElementById("kpiTotal").textContent = scopedQualifying.length;
-    document.getElementById("kpiActive").textContent = scopedQualifying.filter((j) => j.status === "Active").length;
-    document.getElementById("kpiAbout").textContent = scopedQualifying.filter((j) => j.status === "About to Expire").length;
-    document.getElementById("kpiExpired").textContent = scopedQualifying.filter((j) => j.status === "Expired").length;
+    if (rebuildLocations) {
+      populateTrackerLocationOptions(scopedQualifying);
+    }
 
+    const activeLocSet = state.trackerSelectedLocations;
+    const locationScoped = activeLocSet.size
+      ? scopedQualifying.filter((j) => activeLocSet.has(formatJobLocationKey(j.city, j.region)))
+      : scopedQualifying;
+
+    document.getElementById("kpiTotal").textContent = locationScoped.length;
+    document.getElementById("kpiActive").textContent = locationScoped.filter((j) => j.status === "Active").length;
+    document.getElementById("kpiAbout").textContent = locationScoped.filter((j) => j.status === "About to Expire").length;
+    document.getElementById("kpiExpired").textContent = locationScoped.filter((j) => j.status === "Expired").length;
+
+    const locSuffix = activeLocSet.size ? ` across ${activeLocSet.size} selected location(s)` : "";
     document.getElementById("trackerSummaryText").textContent =
       selVal === "ALL"
-        ? `Showing all ${state.criteria.length} criteria for ${state.user.email} — ${scopedQualifying.length} qualifying saved posting(s).`
-        : `Showing "${criteriaToShow[0] ? criteriaToShow[0].name : ""}" — ${scopedQualifying.length} qualifying saved posting(s).`;
+        ? `Showing all ${state.criteria.length} criteria for ${state.user.email} — ${locationScoped.length} qualifying saved posting(s)${locSuffix}.`
+        : `Showing "${criteriaToShow[0] ? criteriaToShow[0].name : ""}" — ${locationScoped.length} qualifying saved posting(s)${locSuffix}.`;
 
     if (!state.criteria.length) {
       state.trackedJobs = [];
@@ -1449,6 +1529,7 @@
         (j) => Number(j.match_score || 0) > Number(c.min_match_score || 80)
       );
       const filteredJobs = rawJobs.filter((j) => {
+        if (activeLocSet.size && !activeLocSet.has(formatJobLocationKey(j.city, j.region))) return false;
         if (relFilter !== "ALL" && j.relevance_tier !== relFilter) return false;
         if (stFilter === "OPEN" && j.status === "Expired") return false;
         if (stFilter !== "ALL" && stFilter !== "OPEN" && j.status !== stFilter) return false;
@@ -1555,13 +1636,61 @@
     state.trackedJobs = exportList;
   }
 
-  document.getElementById("trackerCriteriaSelect").addEventListener("change", renderTrackedJobs);
-  document.getElementById("trackerRelevanceFilter").addEventListener("change", renderTrackedJobs);
-  document.getElementById("trackerStatusFilter").addEventListener("change", renderTrackedJobs);
-  document.getElementById("trackerSearchInput").addEventListener("input", renderTrackedJobs);
+  document.getElementById("trackerCriteriaSelect").addEventListener("change", () => renderTrackedJobs(true));
+  document.getElementById("trackerRelevanceFilter").addEventListener("change", () => renderTrackedJobs(false));
+  document.getElementById("trackerStatusFilter").addEventListener("change", () => renderTrackedJobs(false));
+  document.getElementById("trackerSearchInput").addEventListener("input", () => renderTrackedJobs(false));
   document.getElementById("refreshTrackerBtn").addEventListener("click", () => {
     loadJobsForSelectedTracker();
     toast("Refreshed saved jobs & live expiry statuses.", "info");
+  });
+
+  // Multi-select Location Filter Popover Controls
+  document.getElementById("trackerLocationToggleBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const menu = document.getElementById("trackerLocationMenu");
+    const opening = menu.classList.contains("hidden");
+    if (opening) {
+      // Sync checkboxes with currently applied selection before displaying
+      document.querySelectorAll("#trackerLocationOptions .tl-loc-cb").forEach((cb) => {
+        cb.checked = state.trackerSelectedLocations.has(cb.value);
+      });
+      updatePendingLocationCounter();
+    }
+    menu.classList.toggle("hidden");
+  });
+
+  document.getElementById("trackerLocSelectAllBtn").addEventListener("click", () => {
+    document.querySelectorAll("#trackerLocationOptions .tl-loc-cb").forEach((cb) => {
+      cb.checked = true;
+    });
+    updatePendingLocationCounter();
+  });
+
+  document.getElementById("trackerLocClearBtn").addEventListener("click", () => {
+    document.querySelectorAll("#trackerLocationOptions .tl-loc-cb").forEach((cb) => {
+      cb.checked = false;
+    });
+    updatePendingLocationCounter();
+  });
+
+  document.getElementById("trackerLocApplyBtn").addEventListener("click", () => {
+    const nextSet = new Set();
+    document.querySelectorAll("#trackerLocationOptions .tl-loc-cb").forEach((cb) => {
+      if (cb.checked) nextSet.add(cb.value);
+    });
+    state.trackerSelectedLocations = nextSet;
+    updateTrackerLocationButtonLabel();
+    document.getElementById("trackerLocationMenu").classList.add("hidden");
+    renderTrackedJobs(false);
+  });
+
+  document.addEventListener("click", (e) => {
+    const wrap = document.getElementById("trackerLocationWrap");
+    const menu = document.getElementById("trackerLocationMenu");
+    if (wrap && menu && !menu.classList.contains("hidden") && !wrap.contains(e.target)) {
+      menu.classList.add("hidden");
+    }
   });
 
   document.getElementById("exportCsvBtn").addEventListener("click", () => {
