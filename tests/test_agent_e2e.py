@@ -851,6 +851,30 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
             "site:michaelpage.pl",
             "site:michaelpage.se",
             "site:michaelpage.pt",
+            # Group 1: Direct Corporate ATS
+            "site:jobs.ashbyhq.com",
+            "site:icims.com",
+            "site:taleo.net",
+            # Group 2: India Senior / Tech / Finance
+            "site:iimjobs.com",
+            "site:foundit.in",
+            "site:hirist.tech",
+            "site:instahyre.com",
+            # Group 3: Middle East
+            "site:hays.ae",
+            "site:founditgulf.com",
+            "site:efinancialcareers.ae",
+            # Group 4: Europe / UK
+            "site:hays.co.uk",
+            "site:hays.de",
+            "site:reed.co.uk",
+            "site:totaljobs.com",
+            "site:efinancialcareers.co.uk",
+            "site:welcometothejungle.com",
+            # Group 5: Global Remote
+            "site:weworkremotely.com",
+            "site:remotive.com",
+            "site:himalayas.app",
         ):
             self.assertIn(expected_site, joined)
 
@@ -862,6 +886,23 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
         self.assertEqual(agent._detect_portal_source_label("https://www.michaelpage.de/job-detail/dir"), "Michael Page Germany")
         self.assertEqual(agent._detect_portal_source_label("https://www.michaelpage.nl/job-detail/dir"), "Michael Page Netherlands")
         self.assertEqual(agent._detect_portal_source_label("https://www.michaelpage.fr/job-detail/dir"), "Michael Page France")
+        self.assertEqual(agent._detect_portal_source_label("https://www.iimjobs.com/j/vp-it-123.html"), "IIMJobs")
+        self.assertEqual(agent._detect_portal_source_label("https://www.foundit.in/job/dir-123"), "Foundit India")
+        self.assertEqual(agent._detect_portal_source_label("https://www.hirist.tech/j/cto-123"), "Hirist")
+        self.assertEqual(agent._detect_portal_source_label("https://www.instahyre.com/job-123"), "Instahyre")
+        self.assertEqual(agent._detect_portal_source_label("https://www.hays.ae/job-detail/123"), "Hays UAE")
+        self.assertEqual(agent._detect_portal_source_label("https://www.founditgulf.com/job/123"), "Foundit Gulf")
+        self.assertEqual(agent._detect_portal_source_label("https://www.efinancialcareers.ae/jobs-123"), "eFinancialCareers UAE")
+        self.assertEqual(agent._detect_portal_source_label("https://www.hays.co.uk/job-detail/123"), "Hays UK")
+        self.assertEqual(agent._detect_portal_source_label("https://www.reed.co.uk/jobs/123"), "Reed UK")
+        self.assertEqual(agent._detect_portal_source_label("https://www.totaljobs.com/job/123"), "Totaljobs UK")
+        self.assertEqual(agent._detect_portal_source_label("https://www.welcometothejungle.com/en/companies/x/jobs/y"), "Welcome to the Jungle")
+        self.assertEqual(agent._detect_portal_source_label("https://weworkremotely.com/remote-jobs/123"), "We Work Remotely")
+        self.assertEqual(agent._detect_portal_source_label("https://remotive.com/remote-jobs/123"), "Remotive")
+        self.assertEqual(agent._detect_portal_source_label("https://himalayas.app/companies/x/jobs/y"), "Himalayas")
+        self.assertEqual(agent._detect_portal_source_label("https://jobs.ashbyhq.com/acme/123"), "Ashby")
+        self.assertEqual(agent._detect_portal_source_label("https://careers-acme.icims.com/jobs/123/job"), "iCIMS")
+        self.assertEqual(agent._detect_portal_source_label("https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=123"), "Oracle Taleo")
 
 
 if __name__ == "__main__":

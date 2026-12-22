@@ -123,8 +123,21 @@ TRUSTED_JOB_DOMAINS = (
     "naukrigulf.com",
     "bayt.com",
     "gulftalent.com",
+    "foundit.in",
+    "founditgulf.com",
+    "iimjobs.com",
+    "hirist.tech",
+    "instahyre.com",
     "michaelpage.",
     "robertwalters.",
+    "hays.",
+    "reed.co.uk",
+    "totaljobs.com",
+    "efinancialcareers.",
+    "welcometothejungle.com",
+    "weworkremotely.com",
+    "remotive.com",
+    "himalayas.app",
     "jobs.ch/en/vacancies/detail",
     "jobs.ch/de/stellenangebote/detail",
     "jobs.lu/",
@@ -135,6 +148,9 @@ TRUSTED_JOB_DOMAINS = (
     "greenhouse.io",
     "lever.co",
     "smartrecruiters.com",
+    "jobs.ashbyhq.com",
+    "icims.com",
+    "taleo.net",
 )
 
 # Closed/expired job posting signals detected on portal pages
@@ -1858,80 +1874,103 @@ def _fetch_linkedin_hub_jobs(
     return collected
 
 
+# Direct Corporate ATS boards queried across every region (Fortune 500 & direct employer career sites)
+DIRECT_ATS_PORTAL_CLAUSE = (
+    "(site:myworkdayjobs.com OR site:greenhouse.io OR site:lever.co "
+    "OR site:jobs.ashbyhq.com OR site:icims.com OR site:taleo.net)"
+)
+
 # Regional secondary portal groups (split into compact clauses so search engines return deep results)
 REGIONAL_PORTAL_CLAUSES: dict[str, list[str]] = {
-    # Gulf / Middle East — Naukrigulf, Michael Page UAE/KSA, Bayt, GulfTalent, Robert Walters
+    # Gulf / Middle East — Naukrigulf, Michael Page UAE/KSA, Hays UAE, Foundit Gulf, eFinancialCareers, Bayt, GulfTalent
     "uae": [
         "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com)",
-        "(site:robertwalters.ae OR site:gulftalent.com OR site:michaelpage.com)",
+        "(site:hays.ae OR site:founditgulf.com OR site:efinancialcareers.ae)",
+        "(site:robertwalters.ae OR site:gulftalent.com)",
     ],
     "united arab emirates": [
         "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com)",
+        "(site:hays.ae OR site:founditgulf.com OR site:efinancialcareers.ae)",
         "(site:robertwalters.ae OR site:gulftalent.com)",
     ],
     "saudi arabia": [
         "(site:naukrigulf.com OR site:michaelpage.ae OR site:michaelpage.com.sa OR site:bayt.com)",
-        "(site:gulftalent.com OR site:robertwalters.ae)",
+        "(site:hays.ae OR site:founditgulf.com OR site:efinancialcareers.ae OR site:gulftalent.com)",
     ],
     "ksa": [
         "(site:naukrigulf.com OR site:michaelpage.ae OR site:michaelpage.com.sa OR site:bayt.com)",
+        "(site:hays.ae OR site:founditgulf.com OR site:efinancialcareers.ae)",
     ],
     "qatar": [
         "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+        "(site:hays.ae OR site:founditgulf.com OR site:efinancialcareers.ae)",
     ],
     "kuwait": [
-        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:founditgulf.com)",
+        "(site:hays.ae OR site:gulftalent.com OR site:efinancialcareers.ae)",
     ],
     "oman": [
-        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:founditgulf.com)",
+        "(site:hays.ae OR site:gulftalent.com)",
     ],
     "bahrain": [
-        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+        "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:founditgulf.com)",
+        "(site:hays.ae OR site:efinancialcareers.ae)",
     ],
     "middle east": [
         "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+        "(site:hays.ae OR site:founditgulf.com OR site:efinancialcareers.ae)",
     ],
     "gcc": [
         "(site:naukrigulf.com OR site:michaelpage.ae OR site:bayt.com OR site:gulftalent.com)",
+        "(site:hays.ae OR site:founditgulf.com OR site:efinancialcareers.ae)",
     ],
-    # India — Michael Page India (.co.in + .in), Naukri, Indeed India, Robert Walters India
+    # India — Michael Page India (.co.in + .in), Naukri, IIMJobs, Foundit, Hirist, Instahyre, Indeed, Robert Walters
     "india": [
         "(site:michaelpage.co.in OR site:michaelpage.in OR site:naukri.com)",
+        "(site:iimjobs.com OR site:foundit.in OR site:hirist.tech OR site:instahyre.com)",
         "(site:indeed.co.in OR site:robertwalters.co.in)",
     ],
-    # Europe — Dedicated Michael Page Europe country sites + regional leaders
+    # Europe — Dedicated Michael Page Europe sites + Hays, Reed, Totaljobs, eFinancialCareers, Welcome to the Jungle
     "uk": [
-        "(site:michaelpage.co.uk OR site:robertwalters.co.uk OR site:uk.indeed.com)",
+        "(site:michaelpage.co.uk OR site:hays.co.uk OR site:robertwalters.co.uk)",
+        "(site:reed.co.uk OR site:totaljobs.com OR site:efinancialcareers.co.uk OR site:welcometothejungle.com)",
+        "(site:uk.indeed.com)",
     ],
     "united kingdom": [
-        "(site:michaelpage.co.uk OR site:robertwalters.co.uk OR site:uk.indeed.com)",
+        "(site:michaelpage.co.uk OR site:hays.co.uk OR site:robertwalters.co.uk)",
+        "(site:reed.co.uk OR site:totaljobs.com OR site:efinancialcareers.co.uk OR site:welcometothejungle.com)",
     ],
     "germany": [
-        "(site:michaelpage.de OR site:robertwalters.de OR site:de.indeed.com OR site:stepstone.de)",
+        "(site:michaelpage.de OR site:hays.de OR site:robertwalters.de)",
+        "(site:stepstone.de OR site:efinancialcareers.de OR site:welcometothejungle.com OR site:de.indeed.com)",
     ],
     "switzerland": [
-        "(site:michaelpage.ch OR site:jobs.ch OR site:robertwalters.ch)",
+        "(site:michaelpage.ch OR site:hays.ch OR site:jobs.ch OR site:robertwalters.ch)",
+        "(site:efinancialcareers.ch OR site:welcometothejungle.com)",
     ],
     "netherlands": [
-        "(site:michaelpage.nl OR site:robertwalters.nl OR site:nl.indeed.com)",
+        "(site:michaelpage.nl OR site:hays.nl OR site:robertwalters.nl OR site:nl.indeed.com)",
+        "(site:welcometothejungle.com OR site:efinancialcareers.com)",
     ],
     "france": [
-        "(site:michaelpage.fr OR site:robertwalters.fr OR site:fr.indeed.com)",
+        "(site:michaelpage.fr OR site:hays.fr OR site:robertwalters.fr)",
+        "(site:welcometothejungle.com OR site:fr.indeed.com OR site:efinancialcareers.com)",
     ],
     "belgium": [
-        "(site:michaelpage.be OR site:robertwalters.be OR site:be.indeed.com)",
+        "(site:michaelpage.be OR site:robertwalters.be OR site:be.indeed.com OR site:welcometothejungle.com)",
     ],
     "luxembourg": [
-        "(site:jobs.lu OR site:michaelpage.be OR site:michaelpage.lu OR site:robertwalters.lu)",
+        "(site:jobs.lu OR site:michaelpage.be OR site:michaelpage.lu OR site:robertwalters.lu OR site:efinancialcareers.com)",
     ],
     "austria": [
-        "(site:michaelpage.at OR site:michaelpage.de OR site:karriere.at OR site:michaelpage.ch)",
+        "(site:michaelpage.at OR site:hays.at OR site:karriere.at OR site:michaelpage.de OR site:michaelpage.ch)",
     ],
     "ireland": [
-        "(site:michaelpage.ie OR site:robertwalters.ie OR site:ie.indeed.com)",
+        "(site:michaelpage.ie OR site:robertwalters.ie OR site:ie.indeed.com OR site:efinancialcareers.co.uk)",
     ],
     "spain": [
-        "(site:michaelpage.es OR site:robertwalters.es OR site:es.indeed.com)",
+        "(site:michaelpage.es OR site:robertwalters.es OR site:es.indeed.com OR site:welcometothejungle.com)",
     ],
     "italy": [
         "(site:michaelpage.it OR site:robertwalters.it OR site:it.indeed.com)",
@@ -1949,20 +1988,23 @@ REGIONAL_PORTAL_CLAUSES: dict[str, list[str]] = {
         "(site:michaelpage.co.uk OR site:michaelpage.de OR site:michaelpage.nl OR site:michaelpage.ch)",
         "(site:michaelpage.fr OR site:michaelpage.be OR site:michaelpage.es OR site:michaelpage.it)",
         "(site:michaelpage.ie OR site:michaelpage.at OR site:michaelpage.pl OR site:michaelpage.se OR site:michaelpage.pt)",
+        "(site:hays.co.uk OR site:hays.de OR site:reed.co.uk OR site:totaljobs.com OR site:efinancialcareers.co.uk OR site:welcometothejungle.com)",
     ],
     "eu": [
         "(site:michaelpage.de OR site:michaelpage.nl OR site:michaelpage.fr OR site:michaelpage.be)",
         "(site:michaelpage.es OR site:michaelpage.it OR site:michaelpage.ie OR site:michaelpage.at OR site:michaelpage.pl OR site:michaelpage.se)",
+        "(site:hays.de OR site:welcometothejungle.com OR site:efinancialcareers.com)",
     ],
     # APAC & Other Major Hubs
     "singapore": [
-        "(site:michaelpage.com.sg OR site:robertwalters.com.sg OR site:sg.indeed.com)",
+        "(site:michaelpage.com.sg OR site:robertwalters.com.sg OR site:sg.indeed.com OR site:efinancialcareers.com)",
     ],
     "australia": [
         "(site:michaelpage.com.au OR site:robertwalters.com.au OR site:au.indeed.com)",
     ],
-    # Global / Remote
+    # Global / Remote — Dedicated global remote boards + Michael Page + Naukrigulf
     "remote": [
+        "(site:weworkremotely.com OR site:remotive.com OR site:himalayas.app)",
         "(site:michaelpage.co.uk OR site:michaelpage.de OR site:michaelpage.nl OR site:michaelpage.co.in OR site:michaelpage.ae OR site:naukrigulf.com)",
     ],
 }
@@ -1978,6 +2020,11 @@ def _detect_portal_source_label(url: str) -> str:
     portal_labels = (
         ("naukrigulf.com", "Naukrigulf"),
         ("naukri.com", "Naukri"),
+        ("iimjobs.com", "IIMJobs"),
+        ("founditgulf.com", "Foundit Gulf"),
+        ("foundit.in", "Foundit India"),
+        ("hirist.tech", "Hirist"),
+        ("instahyre.com", "Instahyre"),
         ("bayt.com", "Bayt"),
         ("gulftalent.com", "GulfTalent"),
         ("michaelpage.co.in", "Michael Page India"),
@@ -2001,6 +2048,25 @@ def _detect_portal_source_label(url: str) -> str:
         ("michaelpage.com.sg", "Michael Page Singapore"),
         ("michaelpage.com.au", "Michael Page Australia"),
         ("michaelpage.", "Michael Page"),
+        ("hays.ae", "Hays UAE"),
+        ("hays.co.uk", "Hays UK"),
+        ("hays.de", "Hays Germany"),
+        ("hays.ch", "Hays Switzerland"),
+        ("hays.nl", "Hays Netherlands"),
+        ("hays.fr", "Hays France"),
+        ("hays.at", "Hays Austria"),
+        ("hays.", "Hays"),
+        ("reed.co.uk", "Reed UK"),
+        ("totaljobs.com", "Totaljobs UK"),
+        ("efinancialcareers.ae", "eFinancialCareers UAE"),
+        ("efinancialcareers.co.uk", "eFinancialCareers UK"),
+        ("efinancialcareers.ch", "eFinancialCareers CH"),
+        ("efinancialcareers.de", "eFinancialCareers DE"),
+        ("efinancialcareers.", "eFinancialCareers"),
+        ("welcometothejungle.com", "Welcome to the Jungle"),
+        ("weworkremotely.com", "We Work Remotely"),
+        ("remotive.com", "Remotive"),
+        ("himalayas.app", "Himalayas"),
         ("robertwalters.", "Robert Walters"),
         ("jobs.ch", "Jobs.ch"),
         ("jobs.lu", "Jobs.lu"),
@@ -2011,6 +2077,9 @@ def _detect_portal_source_label(url: str) -> str:
         ("greenhouse.io", "Greenhouse"),
         ("lever.co", "Lever"),
         ("smartrecruiters.com", "SmartRecruiters"),
+        ("jobs.ashbyhq.com", "Ashby"),
+        ("icims.com", "iCIMS"),
+        ("taleo.net", "Oracle Taleo"),
         ("linkedin.com", "LinkedIn"),
     )
     for marker, label in portal_labels:
@@ -2020,7 +2089,7 @@ def _detect_portal_source_label(url: str) -> str:
 
 
 def build_secondary_portal_queries(profile: SearchProfile) -> list[tuple[str, str, str]]:
-    """Build targeted secondary job-portal search queries across configured regions & hubs."""
+    """Build targeted secondary job-portal + direct corporate ATS queries across configured regions & hubs."""
     base_kw = profile.search_keywords[0] if profile.search_keywords else profile.target_roles[:80]
     queries: list[tuple[str, str, str]] = []
 
@@ -2028,7 +2097,8 @@ def build_secondary_portal_queries(profile: SearchProfile) -> list[tuple[str, st
         if not hubs:
             continue
         reg_key = region.strip().lower()
-        clauses = REGIONAL_PORTAL_CLAUSES.get(reg_key, DEFAULT_SECONDARY_PORTAL_CLAUSES)
+        clauses = list(REGIONAL_PORTAL_CLAUSES.get(reg_key, DEFAULT_SECONDARY_PORTAL_CLAUSES))
+        clauses.append(DIRECT_ATS_PORTAL_CLAUSE)
         if reg_key == "remote":
             hub_clause = '"Remote"'
         else:

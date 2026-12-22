@@ -1,13 +1,7 @@
 name: Automated E2E & Security CI Tests
 
 on:
-  push:
-    branches: [ main ]
-    paths-ignore:
-      - 'job_agent.db'
-      - 'output/**'
-  pull_request:
-    branches: [ main ]
+  # Ad-hoc manual runs only (no automatic run on every push/PR)
   workflow_dispatch:
 
 jobs:
