@@ -270,6 +270,8 @@ class TestCodebaseSafetyAndPortalIntegrity(unittest.TestCase):
         # Verify 3-slot recipient inputs (#1 disabled/readonly default, #2/#3 optional)
         # plus Criteria & Jobs Web View and First-Signup Digest Notification Banner
         for expected_id in (
+            "view-auth-loading",
+            "authLoadingTitle",
             "c_recipient_1",
             "c_recipient_2",
             "c_recipient_3",

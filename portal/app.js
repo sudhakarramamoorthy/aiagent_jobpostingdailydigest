@@ -495,10 +495,21 @@
   // View / Page Navigation
   // ---------------------------------------------------------------------------
   function showTopLevel(viewName) {
+    document.getElementById("view-auth-loading").classList.toggle("hidden", viewName !== "loading");
     document.getElementById("view-landing").classList.toggle("hidden", viewName !== "landing");
     document.getElementById("view-mfa-challenge").classList.toggle("hidden", viewName !== "mfa");
     document.getElementById("appHeader").classList.toggle("hidden", viewName !== "app");
     document.getElementById("appMain").classList.toggle("hidden", viewName !== "app");
+  }
+
+  function showSigningInScreen(title = "Signing in...", subtitle = "Loading your job search workspace...") {
+    document.getElementById("authLoadingTitle").textContent = title;
+    document.getElementById("authLoadingSub").textContent = subtitle;
+    showTopLevel("loading");
+  }
+
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   function showAppPage(pageName) {
@@ -1121,7 +1132,7 @@
 
   function renderSortHeaderCell(label, key, sortState) {
     const active = sortState.key === key;
-    const arrow = !active ? "&#8645;" : sortState.dir === "asc" ? "&#9650;" : "&#9660;";
+    const arrow = !active ? "&#8597;" : sortState.dir === "asc" ? "&#9650;" : "&#9660;";
     return `<th class="th-sort${active ? " sort-active" : ""}" data-sort="${esc(key)}">${label} <span class="sort-ind">${arrow}</span></th>`;
   }
 
@@ -1131,7 +1142,7 @@
       const active = state.liveSort.key === key;
       th.classList.toggle("sort-active", active);
       const ind = th.querySelector(".sort-ind");
-      if (ind) ind.innerHTML = !active ? "&#8645;" : state.liveSort.dir === "asc" ? "&#9650;" : "&#9660;";
+      if (ind) ind.innerHTML = !active ? "&#8597;" : state.liveSort.dir === "asc" ? "&#9650;" : "&#9660;";
     });
   }
 
@@ -2034,27 +2045,41 @@
   // Boot Application
   // ---------------------------------------------------------------------------
   async function boot() {
+    showSigningInScreen("Signing in...", "Checking your session...");
+
     if (!IS_LIVE_SUPABASE) {
       document.getElementById("demoRibbon").classList.remove("hidden");
       document.getElementById("demoQuickLogins").classList.remove("hidden");
       const store = readDemo();
       if (store.currentUserId && store.users[store.currentUserId]) {
-        await enterAuthenticatedSession(store.users[store.currentUserId]);
+        const u = store.users[store.currentUserId];
+        showSigningInScreen("Signing in...", `Welcome back, ${u.email}. Opening your workspace...`);
+        await sleepMs(600);
+        await enterAuthenticatedSession(u);
       } else {
         showTopLevel("landing");
       }
       return;
     }
 
+    const startedAt = Date.now();
     const { data: sessionData } = await sb.auth.getSession();
     if (sessionData && sessionData.session && sessionData.session.user) {
-      await handlePostLoginSession(sessionData.session.user);
+      const u = sessionData.session.user;
+      showSigningInScreen("Signing in...", `Signed in as ${u.email}. Loading your job criteria...`);
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 650) {
+        await sleepMs(650 - elapsed);
+      }
+      await handlePostLoginSession(u);
     } else {
       showTopLevel("landing");
     }
 
     sb.auth.onAuthStateChange(async (event, session) => {
       if (event === "SIGNED_IN" && session && session.user && (!state.user || state.user.id !== session.user.id)) {
+        showSigningInScreen("Signing in...", `Signed in as ${session.user.email}. Loading your job criteria...`);
+        await sleepMs(450);
         await handlePostLoginSession(session.user);
       } else if (event === "SIGNED_OUT") {
         showTopLevel("landing");
@@ -2062,5 +2087,8 @@
     });
   }
 
-  boot().catch((err) => toast(`Startup error: ${err.message}`, "error"));
+  boot().catch((err) => {
+    showTopLevel("landing");
+    toast(`Startup error: ${err.message}`, "error");
+  });
 })();

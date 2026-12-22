@@ -42,9 +42,21 @@
   </header>
 
   <!-- ===================================================================== -->
+  <!-- VIEW -1: SMOOTH AUTO SIGN-IN / SESSION RESTORE SCREEN                 -->
+  <!-- ===================================================================== -->
+  <section id="view-auth-loading" class="auth-loading-wrap" role="status" aria-live="polite">
+    <div class="auth-loading-card">
+      <div class="brand-logo" style="margin:0 auto 14px;width:44px;height:44px;font-size:17px;">JD</div>
+      <div class="auth-spinner" aria-hidden="true"></div>
+      <h2 id="authLoadingTitle" style="margin:0 0 6px;font-size:18px;font-weight:800;color:#0f172a;">Signing in...</h2>
+      <p id="authLoadingSub" class="muted" style="margin:0;font-size:13px;">Checking your session and loading your job criteria...</p>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
   <!-- VIEW 0: PUBLIC LANDING & AUTHENTICATION (Google 2FA + Any Email)      -->
   <!-- ===================================================================== -->
-  <section id="view-landing">
+  <section id="view-landing" class="hidden">
     <header class="topbar">
       <div class="brand">
         <div class="brand-logo">JD</div>
@@ -480,9 +492,9 @@
             <thead id="liveJobsTableHead">
               <tr>
                 <th class="th-sort sort-active" data-sort="match_score">Relevance <span class="sort-ind">&#9660;</span></th>
-                <th class="th-sort" data-sort="title">Role &amp; Organization <span class="sort-ind">&#8645;</span></th>
-                <th class="th-sort" data-sort="location">Location <span class="sort-ind">&#8645;</span></th>
-                <th class="th-sort" data-sort="posted">Posted <span class="sort-ind">&#8645;</span></th>
+                <th class="th-sort" data-sort="title">Role &amp; Organization <span class="sort-ind">&#8597;</span></th>
+                <th class="th-sort" data-sort="location">Location <span class="sort-ind">&#8597;</span></th>
+                <th class="th-sort" data-sort="posted">Posted <span class="sort-ind">&#8597;</span></th>
                 <th>Match Signal</th>
                 <th>Apply</th>
               </tr>
