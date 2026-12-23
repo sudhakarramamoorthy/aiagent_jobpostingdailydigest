@@ -500,6 +500,7 @@
     document.getElementById("view-mfa-challenge").classList.toggle("hidden", viewName !== "mfa");
     document.getElementById("appHeader").classList.toggle("hidden", viewName !== "app");
     document.getElementById("appMain").classList.toggle("hidden", viewName !== "app");
+    document.getElementById("mobileBottomNav").classList.toggle("hidden", viewName !== "app");
   }
 
   function showSigningInScreen(title = "Signing in...", subtitle = "Loading your job search workspace...") {
@@ -513,16 +514,21 @@
   }
 
   function showAppPage(pageName) {
-    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.page === pageName));
+    document.querySelectorAll(".nav-btn, .mob-nav-btn").forEach((b) =>
+      b.classList.toggle("active", b.dataset.page === pageName)
+    );
     ["criteria", "live", "jobs", "help", "security"].forEach((p) => {
       document.getElementById(`page-${p}`).classList.toggle("hidden", p !== pageName);
     });
+    if (window.innerWidth <= 860) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
     if (pageName === "live") initLiveSearchPage(true);
     if (pageName === "jobs") loadJobsForSelectedTracker();
     if (pageName === "security") refreshSecurityPage();
   }
 
-  document.querySelectorAll(".nav-btn").forEach((btn) => {
+  document.querySelectorAll(".nav-btn, .mob-nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => showAppPage(btn.dataset.page));
   });
 
@@ -823,7 +829,7 @@
           <span class="badge ${c.active ? "b-active" : "b-paused"}">${c.active ? "ACTIVE" : "PAUSED"}</span>
         </div>
         <div class="muted">&gt;${c.min_match_score}% match &bull; ${activeHubs} hub${activeHubs !== 1 ? "s" : ""}</div>
-        <div class="muted" style="margin-top:2px;">&#9993; ${esc(c.recipient_emails || state.user.email)}</div>
+        <div class="muted criteria-email-line" style="margin-top:2px;">&#9993; ${esc(c.recipient_emails || state.user.email)}</div>
       `;
       item.addEventListener("click", () => selectCriteria(c.id));
       list.appendChild(item);
@@ -845,10 +851,10 @@
     const tbody = document.getElementById("locationsBody");
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td><input type="text" class="lr-region" value="${esc(region)}" placeholder="e.g. India" /></td>
-      <td><input type="text" class="lr-city" value="${esc(city)}" placeholder="e.g. Chennai" /></td>
-      <td style="text-align:center;"><input type="checkbox" class="lr-active" ${active ? "checked" : ""} /></td>
-      <td style="text-align:center;"><button type="button" class="btn btn-danger btn-sm lr-del">&times;</button></td>
+      <td class="loc-col-region" data-label="Country / Region"><input type="text" class="lr-region" value="${esc(region)}" placeholder="e.g. India or Remote" /></td>
+      <td class="loc-col-city" data-label="City / Hub"><input type="text" class="lr-city" value="${esc(city)}" placeholder="e.g. Chennai or Global / Remote" /></td>
+      <td class="loc-col-active" style="text-align:center;"><input type="checkbox" class="lr-active" ${active ? "checked" : ""} /></td>
+      <td class="loc-col-del" style="text-align:center;"><button type="button" class="btn btn-danger btn-sm lr-del" title="Remove location">&times;</button></td>
     `;
     tr.querySelector(".lr-del").addEventListener("click", () => tr.remove());
     tbody.appendChild(tr);
@@ -938,6 +944,27 @@
       ? c.locations
       : [{ region: "Remote", city: "Global / Remote", active: true }];
     locs.forEach((l) => addLocationRow(l.region, l.city, l.active !== false));
+
+    // Update live accordion subtitles & collapse secondary sections cleanly on Android/mobile
+    const extraCount = (slots.r2 ? 1 : 0) + (slots.r3 ? 1 : 0);
+    const totalRecipients = (slots.r1 ? 1 : 0) + extraCount;
+    const recMeta = document.getElementById("secRecipientsMeta");
+    if (recMeta) {
+      recMeta.textContent = extraCount > 0
+        ? `${totalRecipients} recipients (Default + ${extraCount} extra)`
+        : `Default login email (${slots.r1 || "set"}) · Tap to add up to 2 more`;
+    }
+    const advMeta = document.getElementById("secAdvancedMeta");
+    if (advMeta) {
+      const ms = c.min_match_score ?? 80;
+      const ht = c.high_relevance_threshold ?? 85;
+      advMeta.textContent = `>${ms}% match · High >${ht}% · Tap for exclusions & filters`;
+    }
+    const isMobileViewport = window.innerWidth <= 860;
+    const recAcc = document.getElementById("secRecipientsAccordion");
+    const advAcc = document.getElementById("secAdvancedAccordion");
+    if (recAcc) recAcc.open = !isMobileViewport;
+    if (advAcc) advAcc.open = !isMobileViewport;
   }
 
   function updateActiveSwitchLabel() {
@@ -988,6 +1015,10 @@
       true
     );
     renderCriteriaSidebar();
+    if (window.innerWidth <= 860) {
+      const card = document.getElementById("criteriaEditorCard");
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
   document.getElementById("newCriteriaBtn").addEventListener("click", () => openNewCriteriaForm());

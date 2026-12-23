@@ -698,3 +698,356 @@ td { padding: 9px 12px; border-top: 1px solid var(--slate-200); vertical-align: 
 #toast.show { opacity: 1; transform: translateY(0); }
 #toast.success { background: #166534; }
 #toast.error { background: #991b1b; }
+
+/* ========================================================================= */
+/* STRUCTURED FORM SECTIONS & COLLAPSIBLE ACCORDIONS (DESKTOP + ANDROID)     */
+/* ========================================================================= */
+.form-section {
+  background: var(--surface-alt);
+  border: 1px solid var(--slate-200);
+  border-radius: 11px;
+  padding: 15px 16px;
+  margin-bottom: 14px;
+}
+.form-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.form-section-step {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1e40af;
+  font-size: 12px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.form-section-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--slate-900);
+  line-height: 1.25;
+}
+.form-section-sub {
+  font-size: 12px;
+  color: var(--slate-500);
+  margin-top: 1px;
+}
+
+.form-accordion {
+  background: var(--surface-alt);
+  border: 1px solid var(--slate-200);
+  border-radius: 11px;
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.form-accordion-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 16px;
+  cursor: pointer;
+  user-select: none;
+}
+.form-accordion-summary::-webkit-details-marker { display: none; }
+.form-accordion-summary:hover { background: #f1f5f9; }
+.accordion-chev {
+  font-size: 14px;
+  color: var(--slate-500);
+  transition: transform 0.18s ease;
+  flex-shrink: 0;
+}
+.form-accordion[open] .accordion-chev {
+  transform: rotate(180deg);
+  color: var(--primary);
+}
+.form-accordion-body {
+  padding: 2px 16px 15px;
+  border-top: 1px solid var(--slate-200);
+  padding-top: 13px;
+  background: #ffffff;
+}
+
+.criteria-save-bar {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--slate-200);
+}
+.criteria-save-btn {
+  min-height: 42px;
+  padding: 10px 20px;
+}
+
+/* Mobile / Android Bottom Navigation Bar (Hidden on Desktop) */
+.mobile-bottom-nav {
+  display: none;
+}
+
+/* ========================================================================= */
+/* ANDROID & MOBILE RESPONSIVE REVAMP (<= 860px & <= 680px)                  */
+/* ========================================================================= */
+@media (max-width: 860px) {
+  /* Compact single-row Android App Bar (never wraps into 3 rows) */
+  .topbar {
+    padding: 10px 14px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+  .brand-logo {
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
+    border-radius: 8px;
+    flex-shrink: 0;
+  }
+  .brand-name { font-size: 15px; }
+  .brand-tag { display: none; }
+  .nav-links { display: none; }
+  #headerUserEmail { display: none; }
+
+  .container {
+    margin: 12px auto 0;
+    padding: 0 12px 92px;
+  }
+
+  /* Native-style fixed Android Bottom Navigation Bar */
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 80;
+    background: #ffffff;
+    border-top: 1px solid var(--slate-200);
+    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .mob-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border: none;
+    background: transparent;
+    color: var(--slate-500);
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 5px 2px;
+    border-radius: 10px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+  .mob-nav-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+  .mob-nav-btn.active {
+    color: var(--primary);
+    background: #eff6ff;
+  }
+
+  /* Declutter Configure Job Search Criteria Header */
+  .desktop-only-quick-btn { display: none !important; }
+  .criteria-page-head {
+    align-items: center;
+    margin-bottom: 10px !important;
+  }
+  .criteria-page-head h2 {
+    font-size: 17.5px !important;
+  }
+  .criteria-head-actions {
+    flex-shrink: 0;
+  }
+  #newCriteriaBtn {
+    padding: 8px 12px;
+    font-size: 12.5px;
+  }
+
+  /* Compact Horizontal Swipeable Criteria Switcher Strip */
+  .console-grid {
+    gap: 12px;
+  }
+  .criteria-sidebar-card .card-header {
+    padding: 10px 14px;
+  }
+  .criteria-sidebar-body {
+    padding: 10px 12px;
+  }
+  .criteria-list {
+    flex-direction: row;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    gap: 9px;
+    padding-bottom: 3px;
+  }
+  .criteria-item {
+    flex: 0 0 auto;
+    min-width: 215px;
+    max-width: 255px;
+    padding: 10px 12px;
+    scroll-snap-align: start;
+  }
+  .criteria-item .criteria-email-line {
+    display: none;
+  }
+
+  .card-header {
+    padding: 12px 14px;
+  }
+  .card-body {
+    padding: 13px;
+  }
+
+  /* Keep Toast above Android Bottom Nav Bar */
+  #toast {
+    bottom: 76px;
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
+}
+
+@media (max-width: 680px) {
+  /* Prevent mobile browser auto-zoom on form fields & improve tap comfort */
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input[type="number"],
+  textarea,
+  select {
+    font-size: 16px;
+    padding: 10px 12px;
+  }
+
+  .form-section {
+    padding: 12px;
+    margin-bottom: 12px;
+  }
+  .form-accordion-summary {
+    padding: 12px;
+  }
+  .form-accordion-body {
+    padding: 12px;
+  }
+
+  /* Convert 4-column Locations Table into clean stacked Android cards */
+  .loc-table-wrap {
+    border: none;
+    overflow: visible;
+  }
+  .loc-table,
+  .loc-table tbody {
+    display: block;
+    width: 100%;
+  }
+  .loc-table thead {
+    display: none;
+  }
+  .loc-table tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    background: #ffffff;
+    border: 1px solid var(--slate-200);
+    border-radius: 10px;
+    padding: 10px;
+    margin-bottom: 9px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  }
+  .loc-table tr:last-child {
+    margin-bottom: 0;
+  }
+  .loc-table td {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+  .loc-table td.loc-col-region,
+  .loc-table td.loc-col-city {
+    grid-column: 1 / -1;
+  }
+  .loc-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--slate-500);
+    margin-bottom: 3px;
+  }
+  .loc-table td.loc-col-active {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: left !important;
+    padding-top: 2px;
+  }
+  .loc-table td.loc-col-active::after {
+    content: "Active hub";
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--slate-700);
+  }
+  .loc-table td.loc-col-active input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--green-accent);
+  }
+  .loc-table td.loc-col-del {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .loc-table td.loc-col-del .lr-del {
+    padding: 6px 12px;
+  }
+
+  /* Full-width prominent Save button on mobile */
+  .criteria-save-bar {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .criteria-save-btn {
+    width: 100%;
+    min-height: 46px;
+    font-size: 15px;
+  }
+  .criteria-privacy-note {
+    text-align: center;
+  }
+
+  /* Clean mobile widths for Saved Tracker & Live Search filter controls */
+  #page-jobs .row-gap > select,
+  #page-jobs .row-gap > input,
+  #page-jobs .row-gap > .multi-select-wrap,
+  #page-jobs .multi-select-btn,
+  #page-live .row-gap > select,
+  #page-live .row-gap > input {
+    width: 100% !important;
+    max-width: none !important;
+  }
+  .multi-select-menu {
+    width: 100%;
+    min-width: 260px;
+  }
+  #page-live .row-between > .row-gap {
+    width: 100%;
+  }
+  #mailLiveSearchBtn,
+  #runLiveSearchBtn {
+    flex: 1 1 46%;
+  }
+}

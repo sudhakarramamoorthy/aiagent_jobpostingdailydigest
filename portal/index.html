@@ -256,60 +256,125 @@
 
     <!-- PAGE 2: MY JOB CRITERIA CONSOLE (PER-USER ISOLATED) -->
     <section id="page-criteria">
-      <div class="row-between" style="margin-bottom:14px;">
+      <div class="row-between criteria-page-head" style="margin-bottom:14px;">
         <div>
           <h2 style="margin:0;font-size:20px;font-weight:800;">Configure Job Search Criteria</h2>
           <div id="criteriaQuotaText" class="muted">Loading your criteria...</div>
         </div>
-        <div class="row-gap">
-          <button id="openLiveQuickBtn" class="btn btn-success btn-sm">&#128269; View Current Postings</button>
-          <button id="openTrackerQuickBtn" class="btn btn-sm">&#128203; Saved Jobs &amp; Tracker</button>
-          <button id="openHelpQuickBtn" class="btn btn-sm">&#10067; Self-Help Guide</button>
+        <div class="row-gap criteria-head-actions">
+          <button id="openLiveQuickBtn" class="btn btn-success btn-sm desktop-only-quick-btn">&#128269; View Current Postings</button>
+          <button id="openTrackerQuickBtn" class="btn btn-sm desktop-only-quick-btn">&#128203; Saved Jobs &amp; Tracker</button>
+          <button id="openHelpQuickBtn" class="btn btn-sm desktop-only-quick-btn">&#10067; Self-Help Guide</button>
           <button id="newCriteriaBtn" class="btn btn-primary">+ New Job Criteria</button>
         </div>
       </div>
 
       <div class="console-grid">
-        <!-- Left Sidebar: User's Criteria Only -->
-        <aside class="card" style="margin-bottom:0;">
+        <!-- Left Sidebar (Desktop) / Swipeable Criteria Switcher Strip (Mobile) -->
+        <aside class="card criteria-sidebar-card" style="margin-bottom:0;">
           <div class="card-header">
             <h3 class="card-title">Your Criteria List</h3>
             <span id="criteriaCountBadge" class="badge b-blue">0</span>
           </div>
-          <div class="card-body">
+          <div class="card-body criteria-sidebar-body">
             <div id="criteriaList" class="criteria-list"></div>
           </div>
         </aside>
 
         <!-- Right: Criteria Editor Form -->
-        <div class="card" style="margin-bottom:0;">
+        <div id="criteriaEditorCard" class="card" style="margin-bottom:0;">
           <div class="card-header">
-            <div>
+            <div style="min-width:0;flex:1;">
               <h3 id="editorTitle" class="card-title">Select or Create a Job Criteria</h3>
               <div id="editorSub" class="muted">Changes save directly to your private cloud account</div>
             </div>
-            <button id="deleteCriteriaBtn" type="button" class="btn btn-danger btn-sm hidden">Delete Criteria</button>
+            <button id="deleteCriteriaBtn" type="button" class="btn btn-danger btn-sm hidden">Delete</button>
           </div>
           <div class="card-body">
             <div id="editorEmptyState" class="muted" style="text-align:center;padding:36px 12px;">
-              Select a criteria on the left or click <strong>+ New Job Criteria</strong> to configure automated daily emails.
+              Select a criteria above or tap <strong>+ New Job Criteria</strong> to configure automated daily emails.
             </div>
 
             <form id="criteriaForm" class="hidden">
-              <div class="form-grid">
-                <div>
-                  <label for="c_name">Criteria Name <span class="muted">(shown in email subject &amp; header)</span></label>
-                  <input type="text" id="c_name" required placeholder="e.g. Executive IT Leadership" />
-                </div>
-                <div>
-                  <label for="c_active">Automation Status</label>
-                  <div class="switch-box">
-                    <input type="checkbox" id="c_active" checked />
-                    <span id="c_active_label" style="font-size:13px;font-weight:600;">Active — Daily automated email enabled</span>
+              <!-- SECTION 1: ROLE & DOMAIN BASICS (Always Open) -->
+              <div class="form-section">
+                <div class="form-section-head">
+                  <span class="form-section-step">1</span>
+                  <div>
+                    <div class="form-section-title">Role &amp; Domain Basics</div>
+                    <div class="form-section-sub">What roles and skills should our AI scout match?</div>
                   </div>
                 </div>
+                <div class="form-grid">
+                  <div>
+                    <label for="c_name">Criteria Name <span class="muted">(email subject &amp; header)</span></label>
+                    <input type="text" id="c_name" required placeholder="e.g. Executive IT Leadership" />
+                  </div>
+                  <div>
+                    <label for="c_active">Automation Status</label>
+                    <div class="switch-box">
+                      <input type="checkbox" id="c_active" checked />
+                      <span id="c_active_label" style="font-size:13px;font-weight:600;">Active — Daily automated email enabled</span>
+                    </div>
+                  </div>
 
-                <div class="full-span">
+                  <div class="full-span">
+                    <label for="c_target_roles">Target Seniority &amp; Roles <span class="muted">(comma-separated)</span></label>
+                    <input type="text" id="c_target_roles" required placeholder="Director, Senior Director, Head of IT, CIO" />
+                  </div>
+
+                  <div class="full-span">
+                    <label for="c_core_domain">Core Domain, Industry &amp; Skills Pedigree</label>
+                    <textarea id="c_core_domain" rows="3" required placeholder="Describe target industry, platforms, tools, and leadership scope..."></textarea>
+                  </div>
+
+                  <div class="full-span">
+                    <label for="c_keywords">Portal Search Keywords <span class="muted">(1–3 semicolon-separated queries)</span></label>
+                    <input type="text" id="c_keywords" placeholder="Director of IT Retail OR ERP; Head of IT OR CIO" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- SECTION 2: PREFERRED JOB LOCATIONS (Always Open) -->
+              <div class="form-section">
+                <div class="row-between" style="margin-bottom:10px;">
+                  <div class="form-section-head" style="margin-bottom:0;">
+                    <span class="form-section-step">2</span>
+                    <div>
+                      <div class="form-section-title">Preferred Job Locations</div>
+                      <div class="form-section-sub">Cities, countries, or Remote hubs to scout</div>
+                    </div>
+                  </div>
+                  <button type="button" id="addLocationRowBtn" class="btn btn-sm">+ Add Hub</button>
+                </div>
+                <div class="table-wrap loc-table-wrap">
+                  <table class="loc-table">
+                    <thead>
+                      <tr>
+                        <th style="width:38%;">Country / Region</th>
+                        <th style="width:42%;">City / Hub</th>
+                        <th style="width:12%;text-align:center;">Active</th>
+                        <th style="width:8%;"></th>
+                      </tr>
+                    </thead>
+                    <tbody id="locationsBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- SECTION 3: EMAIL DELIVERY & RECIPIENTS (Collapsible Accordion) -->
+              <details id="secRecipientsAccordion" class="form-accordion" open>
+                <summary class="form-accordion-summary">
+                  <div class="form-section-head" style="margin-bottom:0;">
+                    <span class="form-section-step">3</span>
+                    <div>
+                      <div class="form-section-title">Email Delivery &amp; Recipients</div>
+                      <div id="secRecipientsMeta" class="form-section-sub">Default login email + up to 2 optional recipients</div>
+                    </div>
+                  </div>
+                  <span class="accordion-chev" aria-hidden="true">&#9662;</span>
+                </summary>
+                <div class="form-accordion-body">
                   <div class="recipients-grid">
                     <div>
                       <label for="c_recipient_1">Recipient Email #1 <span class="muted">(Default)</span></label>
@@ -325,70 +390,52 @@
                     </div>
                   </div>
                 </div>
+              </details>
 
-                <div>
-                  <label for="c_min_score">Minimum Match % Cutoff <span class="muted">(strictly &gt; value, e.g. 80 &rarr; 81%+)</span></label>
-                  <input type="number" id="c_min_score" min="0" max="99" value="80" required />
-                </div>
-                <div>
-                  <label for="c_high_thr">High Relevance % Threshold <span class="muted">(strictly &gt; value, e.g. 85 &rarr; 86%+)</span></label>
-                  <input type="number" id="c_high_thr" min="0" max="99" value="85" required />
-                </div>
-
-                <div class="full-span">
-                  <label for="c_target_roles">Target Seniority &amp; Roles <span class="muted">(comma-separated)</span></label>
-                  <input type="text" id="c_target_roles" required placeholder="Director, Senior Director, Head of IT, CIO" />
-                </div>
-
-                <div class="full-span">
-                  <label for="c_excluded_roles">Excluded Roles <span class="muted">(automatically marked Low Relevance &amp; suppressed)</span></label>
-                  <input type="text" id="c_excluded_roles" placeholder="Intern, Junior, Manager, Associate Director" />
-                </div>
-
-                <div class="full-span">
-                  <label for="c_core_domain">Core Domain, Industry &amp; Skills Pedigree</label>
-                  <textarea id="c_core_domain" rows="3" required placeholder="Describe target industry, platforms, tools, and leadership scope..."></textarea>
-                </div>
-
-                <div class="full-span">
-                  <label for="c_negative_filters">Negative Filters <span class="muted">(domains or languages to suppress)</span></label>
-                  <textarea id="c_negative_filters" rows="2" placeholder="Hands-on L1/L2 ops, mandatory non-English languages..."></textarea>
-                </div>
-
-                <div>
-                  <label for="c_keywords">Portal Search Keywords <span class="muted">(1–3 semicolon-separated queries)</span></label>
-                  <input type="text" id="c_keywords" placeholder="Director of IT Retail OR ERP; Head of IT OR CIO" />
-                </div>
-                <div>
-                  <label for="c_comp_format">Compensation Display Format</label>
-                  <input type="text" id="c_comp_format" placeholder="Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)" />
-                </div>
-
-                <!-- Locations Grid -->
-                <div class="full-span" style="margin-top:6px;">
-                  <div class="row-between" style="margin-bottom:8px;">
-                    <label style="margin:0;">Preferred Job Locations</label>
-                    <button type="button" id="addLocationRowBtn" class="btn btn-sm">+ Add City / Hub</button>
+              <!-- SECTION 4: ADVANCED FILTERS & SCORING (Collapsible Accordion) -->
+              <details id="secAdvancedAccordion" class="form-accordion" open>
+                <summary class="form-accordion-summary">
+                  <div class="form-section-head" style="margin-bottom:0;">
+                    <span class="form-section-step">4</span>
+                    <div>
+                      <div class="form-section-title">Advanced Filters &amp; Scoring</div>
+                      <div id="secAdvancedMeta" class="form-section-sub">Exclusions, match thresholds &amp; salary format</div>
+                    </div>
                   </div>
-                  <div class="table-wrap">
-                    <table class="loc-table">
-                      <thead>
-                        <tr>
-                          <th style="width:38%;">Country / Region</th>
-                          <th style="width:42%;">City / Hub</th>
-                          <th style="width:12%;text-align:center;">Active</th>
-                          <th style="width:8%;"></th>
-                        </tr>
-                      </thead>
-                      <tbody id="locationsBody"></tbody>
-                    </table>
+                  <span class="accordion-chev" aria-hidden="true">&#9662;</span>
+                </summary>
+                <div class="form-accordion-body">
+                  <div class="form-grid">
+                    <div class="full-span">
+                      <label for="c_excluded_roles">Excluded Roles <span class="muted">(auto-marked Low Relevance &amp; suppressed)</span></label>
+                      <input type="text" id="c_excluded_roles" placeholder="Intern, Junior, Manager, Associate Director" />
+                    </div>
+
+                    <div class="full-span">
+                      <label for="c_negative_filters">Negative Filters <span class="muted">(domains or languages to suppress)</span></label>
+                      <textarea id="c_negative_filters" rows="2" placeholder="Hands-on L1/L2 ops, mandatory non-English languages..."></textarea>
+                    </div>
+
+                    <div>
+                      <label for="c_min_score">Minimum Match % Cutoff <span class="muted">(strictly &gt; value, e.g. 80 &rarr; 81%+)</span></label>
+                      <input type="number" id="c_min_score" min="0" max="99" value="80" required />
+                    </div>
+                    <div>
+                      <label for="c_high_thr">High Relevance % Threshold <span class="muted">(strictly &gt; value, e.g. 85 &rarr; 86%+)</span></label>
+                      <input type="number" id="c_high_thr" min="0" max="99" value="85" required />
+                    </div>
+
+                    <div class="full-span">
+                      <label for="c_comp_format">Compensation Display Format</label>
+                      <input type="text" id="c_comp_format" placeholder="Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)" />
+                    </div>
                   </div>
                 </div>
-              </div>
+              </details>
 
-              <div class="row-between" style="margin-top:18px;padding-top:16px;border-top:1px solid #e2e8f0;">
-                <span class="muted">Only you can view or modify this criteria.</span>
-                <button type="submit" id="saveCriteriaBtn" class="btn btn-success">&#128190; Save Job Criteria</button>
+              <div class="row-between criteria-save-bar">
+                <span class="muted criteria-privacy-note">Only you can view or modify this criteria.</span>
+                <button type="submit" id="saveCriteriaBtn" class="btn btn-success criteria-save-btn">&#128190; Save Job Criteria</button>
               </div>
             </form>
           </div>
@@ -623,6 +670,30 @@
       </div>
     </section>
   </main>
+
+  <!-- MOBILE / ANDROID BOTTOM NAVIGATION BAR (Visible <= 860px when signed in) -->
+  <nav id="mobileBottomNav" class="mobile-bottom-nav hidden" aria-label="Mobile Navigation">
+    <button type="button" class="mob-nav-btn active" data-page="criteria">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>
+      <span>Criteria</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-page="live">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+      <span>Live Jobs</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-page="jobs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+      <span>Saved</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-page="help">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+      <span>Guide</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-page="security">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+      <span>Account</span>
+    </button>
+  </nav>
 
   <div id="toast"></div>
   <script src="app.js"></script>
