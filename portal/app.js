@@ -828,7 +828,7 @@
           <strong style="font-size:13.5px;">${esc(c.name)}</strong>
           <span class="badge ${c.active ? "b-active" : "b-paused"}">${c.active ? "ACTIVE" : "PAUSED"}</span>
         </div>
-        <div class="muted">&gt;${c.min_match_score}% match &bull; ${activeHubs} hub${activeHubs !== 1 ? "s" : ""}</div>
+        <div class="muted">&#128205; ${activeHubs} location${activeHubs !== 1 ? "s" : ""} &bull; ${esc(resolveCompCurrency(c.comp_format))} Monthly</div>
         <div class="muted criteria-email-line" style="margin-top:2px;">&#9993; ${esc(c.recipient_emails || state.user.email)}</div>
       `;
       item.addEventListener("click", () => selectCriteria(c.id));
@@ -977,10 +977,8 @@
     }
     const advMeta = document.getElementById("secAdvancedMeta");
     if (advMeta) {
-      const ms = c.min_match_score ?? 80;
-      const ht = c.high_relevance_threshold ?? 85;
       const curCode = resolveCompCurrency(resolvedCompFmt);
-      advMeta.textContent = `>${ms}% match · High >${ht}% · ${curCode} Monthly Gross`;
+      advMeta.textContent = `Exclusions, filters & ${curCode} Monthly Gross`;
     }
     const isMobileViewport = window.innerWidth <= 860;
     const recAcc = document.getElementById("secRecipientsAccordion");

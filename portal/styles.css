@@ -727,6 +727,51 @@ td { padding: 9px 12px; border-top: 1px solid var(--slate-200); vertical-align: 
   place-items: center;
   flex-shrink: 0;
 }
+.sec-icon-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.sec-icon-badge svg {
+  width: 17px;
+  height: 17px;
+}
+.sec-icon-blue { background: #dbeafe; color: #1d4ed8; }
+.sec-icon-green { background: #dcfce7; color: #15803d; }
+.sec-icon-indigo { background: #e0e7ff; color: #4338ca; }
+.sec-icon-amber { background: #fef3c7; color: #b45309; }
+
+.title-with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.title-icon {
+  width: 20px;
+  height: 20px;
+  color: var(--primary);
+  flex-shrink: 0;
+}
+.lbl-with-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.lbl-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--slate-500);
+  flex-shrink: 0;
+}
+.btn-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
 .form-section-title {
   font-size: 14px;
   font-weight: 800;

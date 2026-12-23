@@ -258,14 +258,20 @@
     <section id="page-criteria">
       <div class="row-between criteria-page-head" style="margin-bottom:14px;">
         <div>
-          <h2 style="margin:0;font-size:20px;font-weight:800;">Configure Job Search Criteria</h2>
+          <h2 class="title-with-icon" style="margin:0;font-size:20px;font-weight:800;">
+            <svg class="title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>
+            Configure Job Search Criteria
+          </h2>
           <div id="criteriaQuotaText" class="muted">Loading your criteria...</div>
         </div>
         <div class="row-gap criteria-head-actions">
           <button id="openLiveQuickBtn" class="btn btn-success btn-sm desktop-only-quick-btn">&#128269; View Current Postings</button>
           <button id="openTrackerQuickBtn" class="btn btn-sm desktop-only-quick-btn">&#128203; Saved Jobs &amp; Tracker</button>
           <button id="openHelpQuickBtn" class="btn btn-sm desktop-only-quick-btn">&#10067; Self-Help Guide</button>
-          <button id="newCriteriaBtn" class="btn btn-primary">+ New Job Criteria</button>
+          <button id="newCriteriaBtn" class="btn btn-primary">
+            <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            New Job Criteria
+          </button>
         </div>
       </div>
 
@@ -273,7 +279,10 @@
         <!-- Left Sidebar (Desktop) / Swipeable Criteria Switcher Strip (Mobile) -->
         <aside class="card criteria-sidebar-card" style="margin-bottom:0;">
           <div class="card-header">
-            <h3 class="card-title">Your Criteria List</h3>
+            <h3 class="card-title title-with-icon">
+              <svg class="title-icon" style="width:16px;height:16px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+              Your Criteria List
+            </h3>
             <span id="criteriaCountBadge" class="badge b-blue">0</span>
           </div>
           <div class="card-body criteria-sidebar-body">
@@ -288,7 +297,10 @@
               <h3 id="editorTitle" class="card-title">Select or Create a Job Criteria</h3>
               <div id="editorSub" class="muted">Changes save directly to your private cloud account</div>
             </div>
-            <button id="deleteCriteriaBtn" type="button" class="btn btn-danger btn-sm hidden">Delete</button>
+            <button id="deleteCriteriaBtn" type="button" class="btn btn-danger btn-sm hidden">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+              Delete
+            </button>
           </div>
           <div class="card-body">
             <div id="editorEmptyState" class="muted" style="text-align:center;padding:36px 12px;">
@@ -299,7 +311,9 @@
               <!-- SECTION 1: ROLE & DOMAIN BASICS (Always Open) -->
               <div class="form-section">
                 <div class="form-section-head">
-                  <span class="form-section-step">1</span>
+                  <span class="sec-icon-badge sec-icon-blue" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>
+                  </span>
                   <div>
                     <div class="form-section-title">Role &amp; Domain Basics</div>
                     <div class="form-section-sub">What roles and skills should our AI scout match?</div>
@@ -307,11 +321,17 @@
                 </div>
                 <div class="form-grid">
                   <div>
-                    <label for="c_name">Criteria Name <span class="muted">(email subject &amp; header)</span></label>
+                    <label for="c_name" class="lbl-with-icon">
+                      <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
+                      Criteria Name <span class="muted">(email subject &amp; header)</span>
+                    </label>
                     <input type="text" id="c_name" required placeholder="e.g. Executive IT Leadership" />
                   </div>
                   <div>
-                    <label for="c_active">Automation Status</label>
+                    <label for="c_active" class="lbl-with-icon">
+                      <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                      Automation Status
+                    </label>
                     <div class="switch-box">
                       <input type="checkbox" id="c_active" checked />
                       <span id="c_active_label" style="font-size:13px;font-weight:600;">Active — Daily automated email enabled</span>
@@ -319,17 +339,26 @@
                   </div>
 
                   <div class="full-span">
-                    <label for="c_target_roles">Target Seniority &amp; Roles <span class="muted">(comma-separated)</span></label>
+                    <label for="c_target_roles" class="lbl-with-icon">
+                      <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>
+                      Target Seniority &amp; Roles <span class="muted">(comma-separated)</span>
+                    </label>
                     <input type="text" id="c_target_roles" required placeholder="Director, Senior Director, Head of IT, CIO" />
                   </div>
 
                   <div class="full-span">
-                    <label for="c_core_domain">Core Domain, Industry &amp; Skills Pedigree</label>
+                    <label for="c_core_domain" class="lbl-with-icon">
+                      <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+                      Core Domain, Industry &amp; Skills Pedigree
+                    </label>
                     <textarea id="c_core_domain" rows="3" required placeholder="Describe target industry, platforms, tools, and leadership scope..."></textarea>
                   </div>
 
                   <div class="full-span">
-                    <label for="c_keywords">Portal Search Keywords <span class="muted">(1–3 semicolon-separated queries)</span></label>
+                    <label for="c_keywords" class="lbl-with-icon">
+                      <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                      Portal Search Keywords <span class="muted">(1–3 semicolon-separated queries)</span>
+                    </label>
                     <input type="text" id="c_keywords" placeholder="Director of IT Retail OR ERP; Head of IT OR CIO" />
                   </div>
                 </div>
@@ -339,13 +368,18 @@
               <div class="form-section">
                 <div class="row-between" style="margin-bottom:10px;">
                   <div class="form-section-head" style="margin-bottom:0;">
-                    <span class="form-section-step">2</span>
+                    <span class="sec-icon-badge sec-icon-green" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
+                    </span>
                     <div>
                       <div class="form-section-title">Preferred Job Locations</div>
                       <div class="form-section-sub">Cities, countries, or Remote hubs to scout</div>
                     </div>
                   </div>
-                  <button type="button" id="addLocationRowBtn" class="btn btn-sm">+ Add Hub</button>
+                  <button type="button" id="addLocationRowBtn" class="btn btn-sm">
+                    <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                    Add Hub
+                  </button>
                 </div>
                 <div class="table-wrap loc-table-wrap">
                   <table class="loc-table">
@@ -366,7 +400,9 @@
               <details id="secRecipientsAccordion" class="form-accordion" open>
                 <summary class="form-accordion-summary">
                   <div class="form-section-head" style="margin-bottom:0;">
-                    <span class="form-section-step">3</span>
+                    <span class="sec-icon-badge sec-icon-indigo" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+                    </span>
                     <div>
                       <div class="form-section-title">Email Delivery &amp; Recipients</div>
                       <div id="secRecipientsMeta" class="form-section-sub">Default login email + up to 2 optional recipients</div>
@@ -377,29 +413,40 @@
                 <div class="form-accordion-body">
                   <div class="recipients-grid">
                     <div>
-                      <label for="c_recipient_1">Recipient Email #1 <span class="muted">(Default)</span></label>
+                      <label for="c_recipient_1" class="lbl-with-icon">
+                        <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                        Recipient Email #1 <span class="muted">(Default)</span>
+                      </label>
                       <input type="email" id="c_recipient_1" disabled readonly title="Your default login email always receives this digest" />
                     </div>
                     <div>
-                      <label for="c_recipient_2">Recipient Email #2 <span class="muted">(Optional)</span></label>
+                      <label for="c_recipient_2" class="lbl-with-icon">
+                        <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+                        Recipient Email #2 <span class="muted">(Optional)</span>
+                      </label>
                       <input type="email" id="c_recipient_2" placeholder="Optional second email" />
                     </div>
                     <div>
-                      <label for="c_recipient_3">Recipient Email #3 <span class="muted">(Optional)</span></label>
+                      <label for="c_recipient_3" class="lbl-with-icon">
+                        <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+                        Recipient Email #3 <span class="muted">(Optional)</span>
+                      </label>
                       <input type="email" id="c_recipient_3" placeholder="Optional third email" />
                     </div>
                   </div>
                 </div>
               </details>
 
-              <!-- SECTION 4: ADVANCED FILTERS & SCORING (Collapsible Accordion) -->
+              <!-- SECTION 4: FILTERS & COMPENSATION (Collapsible Accordion) -->
               <details id="secAdvancedAccordion" class="form-accordion" open>
                 <summary class="form-accordion-summary">
                   <div class="form-section-head" style="margin-bottom:0;">
-                    <span class="form-section-step">4</span>
+                    <span class="sec-icon-badge sec-icon-amber" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+                    </span>
                     <div>
-                      <div class="form-section-title">Advanced Filters &amp; Scoring</div>
-                      <div id="secAdvancedMeta" class="form-section-sub">Exclusions, match thresholds &amp; salary format</div>
+                      <div class="form-section-title">Filters &amp; Compensation</div>
+                      <div id="secAdvancedMeta" class="form-section-sub">Exclusions, negative filters &amp; monthly gross currency</div>
                     </div>
                   </div>
                   <span class="accordion-chev" aria-hidden="true">&#9662;</span>
@@ -407,26 +454,32 @@
                 <div class="form-accordion-body">
                   <div class="form-grid">
                     <div class="full-span">
-                      <label for="c_excluded_roles">Excluded Roles <span class="muted">(auto-marked Low Relevance &amp; suppressed)</span></label>
+                      <label for="c_excluded_roles" class="lbl-with-icon">
+                        <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>
+                        Excluded Roles <span class="muted">(auto-marked Low Relevance &amp; suppressed)</span>
+                      </label>
                       <input type="text" id="c_excluded_roles" placeholder="Intern, Junior, Manager, Associate Director" />
                     </div>
 
                     <div class="full-span">
-                      <label for="c_negative_filters">Negative Filters <span class="muted">(domains or languages to suppress)</span></label>
+                      <label for="c_negative_filters" class="lbl-with-icon">
+                        <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><line x1="9" y1="9" x2="15" y2="15"></line><line x1="15" y1="9" x2="9" y2="15"></line></svg>
+                        Negative Filters <span class="muted">(domains or languages to suppress)</span>
+                      </label>
                       <textarea id="c_negative_filters" rows="2" placeholder="Hands-on L1/L2 ops, mandatory non-English languages..."></textarea>
                     </div>
 
-                    <div>
-                      <label for="c_min_score">Minimum Match % Cutoff <span class="muted">(strictly &gt; value, e.g. 80 &rarr; 81%+)</span></label>
-                      <input type="number" id="c_min_score" min="0" max="99" value="80" required />
-                    </div>
-                    <div>
-                      <label for="c_high_thr">High Relevance % Threshold <span class="muted">(strictly &gt; value, e.g. 85 &rarr; 86%+)</span></label>
-                      <input type="number" id="c_high_thr" min="0" max="99" value="85" required />
+                    <!-- Hidden system defaults for Minimum Match % and High Relevance % -->
+                    <div class="hidden" aria-hidden="true">
+                      <input type="number" id="c_min_score" min="0" max="99" value="80" />
+                      <input type="number" id="c_high_thr" min="0" max="99" value="85" />
                     </div>
 
                     <div class="full-span">
-                      <label for="c_comp_format">Compensation Display Format <span class="muted">(Monthly Gross by currency)</span></label>
+                      <label for="c_comp_format" class="lbl-with-icon">
+                        <svg class="lbl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                        Compensation Display Format <span class="muted">(Monthly Gross by currency)</span>
+                      </label>
                       <select id="c_comp_format">
                         <option value="Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)" selected>INR — Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)</option>
                         <option value="Monthly Gross in USD (e.g., $12,000 – $18,000/mo)">USD — Monthly Gross in USD (e.g., $12,000 – $18,000/mo)</option>
@@ -441,8 +494,14 @@
               </details>
 
               <div class="row-between criteria-save-bar">
-                <span class="muted criteria-privacy-note">Only you can view or modify this criteria.</span>
-                <button type="submit" id="saveCriteriaBtn" class="btn btn-success criteria-save-btn">&#128190; Save Job Criteria</button>
+                <span class="muted criteria-privacy-note">
+                  <svg class="lbl-icon" style="vertical-align:-2px;margin-right:3px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                  Only you can view or modify this criteria.
+                </span>
+                <button type="submit" id="saveCriteriaBtn" class="btn btn-success criteria-save-btn">
+                  <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
+                  Save Job Criteria
+                </button>
               </div>
             </form>
           </div>
