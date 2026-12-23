@@ -89,7 +89,7 @@
         core_domain_profile: "B2B SaaS, FinTech / Payments, Cloud & AI Platforms, Marketplace Growth & Monetization.",
         negative_filters: "Hardware-only manufacturing PM, agency project management without product P&L.",
         search_keywords: "Director of Product SaaS OR FinTech; Principal Product Manager AI OR Payments",
-        comp_format: "Annual Gross in INR Lakhs or USD",
+        comp_format: "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)",
         locations: [
           { region: "India", city: "Bengaluru", active: true },
           { region: "India", city: "Hyderabad", active: true },
@@ -109,7 +109,7 @@
         core_domain_profile: "Distributed Systems, AWS / Azure / GCP Architecture, Microservices, Platform Engineering, AI/ML Infrastructure.",
         negative_filters: "Purely manual QA, legacy on-prem helpdesk support.",
         search_keywords: "Director of Engineering Cloud OR Platform; VP Engineering SaaS",
-        comp_format: "Annual Gross in INR Lakhs or USD",
+        comp_format: "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)",
         locations: [
           { region: "India", city: "Bengaluru", active: true },
           { region: "India", city: "Chennai", active: true },
@@ -912,6 +912,27 @@
     return out.join(", ");
   }
 
+  const COMP_FORMAT_BY_CURRENCY = {
+    INR: "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)",
+    USD: "Monthly Gross in USD (e.g., $12,000 – $18,000/mo)",
+    AUD: "Monthly Gross in AUD (e.g., A$15,000 – A$22,000/mo)",
+    AED: "Monthly Gross in AED (e.g., AED 40,000 – AED 60,000/mo)",
+    EUR: "Monthly Gross in EUR (e.g., €10,000 – €15,000/mo)",
+    SGD: "Monthly Gross in SGD (e.g., S$14,000 – S$20,000/mo)",
+  };
+
+  function resolveCompCurrency(rawFormat) {
+    const text = String(rawFormat || "").toUpperCase();
+    for (const code of ["INR", "USD", "AUD", "AED", "EUR", "SGD"]) {
+      if (new RegExp(`\\b${code}\\b`).test(text)) return code;
+    }
+    return "INR";
+  }
+
+  function resolveCompFormatValue(rawFormat) {
+    return COMP_FORMAT_BY_CURRENCY[resolveCompCurrency(rawFormat)] || COMP_FORMAT_BY_CURRENCY.INR;
+  }
+
   function fillCriteriaForm(c, isNew) {
     state.isNewCriteria = isNew;
     document.getElementById("editorEmptyState").classList.add("hidden");
@@ -935,8 +956,8 @@
     document.getElementById("c_core_domain").value = c.core_domain_profile || "";
     document.getElementById("c_negative_filters").value = c.negative_filters || "";
     document.getElementById("c_keywords").value = c.search_keywords || "";
-    document.getElementById("c_comp_format").value =
-      c.comp_format || "Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)";
+    const resolvedCompFmt = resolveCompFormatValue(c.comp_format);
+    document.getElementById("c_comp_format").value = resolvedCompFmt;
 
     const tbody = document.getElementById("locationsBody");
     tbody.innerHTML = "";
@@ -958,7 +979,8 @@
     if (advMeta) {
       const ms = c.min_match_score ?? 80;
       const ht = c.high_relevance_threshold ?? 85;
-      advMeta.textContent = `>${ms}% match · High >${ht}% · Tap for exclusions & filters`;
+      const curCode = resolveCompCurrency(resolvedCompFmt);
+      advMeta.textContent = `>${ms}% match · High >${ht}% · ${curCode} Monthly Gross`;
     }
     const isMobileViewport = window.innerWidth <= 860;
     const recAcc = document.getElementById("secRecipientsAccordion");

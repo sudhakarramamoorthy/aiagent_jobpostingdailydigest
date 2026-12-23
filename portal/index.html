@@ -426,8 +426,15 @@
                     </div>
 
                     <div class="full-span">
-                      <label for="c_comp_format">Compensation Display Format</label>
-                      <input type="text" id="c_comp_format" placeholder="Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)" />
+                      <label for="c_comp_format">Compensation Display Format <span class="muted">(Monthly Gross by currency)</span></label>
+                      <select id="c_comp_format">
+                        <option value="Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)" selected>INR — Monthly Gross in INR Lakhs (e.g., ₹10.0 L – ₹14.2 L/mo)</option>
+                        <option value="Monthly Gross in USD (e.g., $12,000 – $18,000/mo)">USD — Monthly Gross in USD (e.g., $12,000 – $18,000/mo)</option>
+                        <option value="Monthly Gross in AUD (e.g., A$15,000 – A$22,000/mo)">AUD — Monthly Gross in AUD (e.g., A$15,000 – A$22,000/mo)</option>
+                        <option value="Monthly Gross in AED (e.g., AED 40,000 – AED 60,000/mo)">AED — Monthly Gross in AED (e.g., AED 40,000 – AED 60,000/mo)</option>
+                        <option value="Monthly Gross in EUR (e.g., €10,000 – €15,000/mo)">EUR — Monthly Gross in EUR (e.g., €10,000 – €15,000/mo)</option>
+                        <option value="Monthly Gross in SGD (e.g., S$14,000 – S$20,000/mo)">SGD — Monthly Gross in SGD (e.g., S$14,000 – S$20,000/mo)</option>
+                      </select>
                     </div>
                   </div>
                 </div>
