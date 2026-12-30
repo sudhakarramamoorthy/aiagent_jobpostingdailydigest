@@ -165,6 +165,188 @@ EXPIRED_PAGE_PATTERNS = (
     re.compile(r"the\s+job\s+you\s+are\s+looking\s+for\s+(is\s+no\s+longer|could\s+not\s+be\s+found)", re.IGNORECASE),
 )
 
+# ---------------------------------------------------------------------------
+# Dynamic Per-User Remote Geo-Eligibility Taxonomy & Patterns
+# ---------------------------------------------------------------------------
+
+GEO_ALIAS_TO_CODE: dict[str, str] = {
+    "worldwide": "WORLDWIDE",
+    "anywhere": "WORLDWIDE",
+    "global": "WORLDWIDE",
+    "work from anywhere": "WORLDWIDE",
+    "any location": "WORLDWIDE",
+    "united states": "US",
+    "united states of america": "US",
+    "usa": "US",
+    "u.s.a.": "US",
+    "u.s.": "US",
+    "us": "US",
+    "canada": "CA",
+    "united kingdom": "UK",
+    "great britain": "UK",
+    "britain": "UK",
+    "england": "UK",
+    "scotland": "UK",
+    "u.k.": "UK",
+    "uk": "UK",
+    "india": "IN",
+    "bengaluru": "IN",
+    "bangalore": "IN",
+    "chennai": "IN",
+    "mumbai": "IN",
+    "hyderabad": "IN",
+    "delhi": "IN",
+    "pune": "IN",
+    "kochi": "IN",
+    "united arab emirates": "AE",
+    "uae": "AE",
+    "u.a.e.": "AE",
+    "dubai": "AE",
+    "abu dhabi": "AE",
+    "saudi arabia": "SA",
+    "ksa": "SA",
+    "riyadh": "SA",
+    "jeddah": "SA",
+    "qatar": "QA",
+    "doha": "QA",
+    "kuwait": "KW",
+    "oman": "OM",
+    "bahrain": "BH",
+    "singapore": "SG",
+    "australia": "AU",
+    "sydney": "AU",
+    "melbourne": "AU",
+    "new zealand": "NZ",
+    "germany": "DE",
+    "deutschland": "DE",
+    "switzerland": "CH",
+    "schweiz": "CH",
+    "zurich": "CH",
+    "geneva": "CH",
+    "netherlands": "NL",
+    "holland": "NL",
+    "amsterdam": "NL",
+    "france": "FR",
+    "paris": "FR",
+    "ireland": "IE",
+    "dublin": "IE",
+    "spain": "ES",
+    "madrid": "ES",
+    "barcelona": "ES",
+    "italy": "IT",
+    "milan": "IT",
+    "austria": "AT",
+    "vienna": "AT",
+    "belgium": "BE",
+    "brussels": "BE",
+    "luxembourg": "LU",
+    "poland": "PL",
+    "portugal": "PT",
+    "sweden": "SE",
+    "europe": "EUROPE",
+    "european union": "EUROPE",
+    "eu": "EUROPE",
+    "emea": "EMEA",
+    "middle east": "MENA",
+    "mena": "MENA",
+    "gcc": "MENA",
+    "apac": "APAC",
+    "asia pacific": "APAC",
+    "asia": "APAC",
+    "north america": "NORTH_AMERICA",
+    "americas": "NORTH_AMERICA",
+    "amer": "NORTH_AMERICA",
+    "latam": "LATAM",
+    "latin america": "LATAM",
+    "south america": "LATAM",
+}
+
+MACRO_GEO_EXPANSION: dict[str, set[str]] = {
+    "NORTH_AMERICA": {"US", "CA", "NORTH_AMERICA"},
+    "EUROPE": {"UK", "DE", "CH", "NL", "FR", "IE", "ES", "IT", "AT", "BE", "LU", "PL", "PT", "SE", "EUROPE"},
+    "MENA": {"AE", "SA", "QA", "KW", "OM", "BH", "MENA"},
+    "EMEA": {
+        "UK", "DE", "CH", "NL", "FR", "IE", "ES", "IT", "AT", "BE", "LU", "PL", "PT", "SE", "EUROPE",
+        "AE", "SA", "QA", "KW", "OM", "BH", "MENA", "EMEA",
+    },
+    "APAC": {"IN", "SG", "AU", "NZ", "APAC"},
+    "LATAM": {"LATAM"},
+}
+
+GEO_CODE_DISPLAY_NAME: dict[str, str] = {
+    "WORLDWIDE": "Worldwide",
+    "US": "United States",
+    "CA": "Canada",
+    "UK": "United Kingdom",
+    "IN": "India",
+    "AE": "UAE",
+    "SA": "Saudi Arabia",
+    "QA": "Qatar",
+    "KW": "Kuwait",
+    "OM": "Oman",
+    "BH": "Bahrain",
+    "SG": "Singapore",
+    "AU": "Australia",
+    "NZ": "New Zealand",
+    "DE": "Germany",
+    "CH": "Switzerland",
+    "NL": "Netherlands",
+    "FR": "France",
+    "IE": "Ireland",
+    "ES": "Spain",
+    "IT": "Italy",
+    "AT": "Austria",
+    "BE": "Belgium",
+    "LU": "Luxembourg",
+    "PL": "Poland",
+    "PT": "Portugal",
+    "SE": "Sweden",
+    "EUROPE": "Europe",
+    "EMEA": "EMEA",
+    "MENA": "MENA",
+    "APAC": "APAC",
+    "NORTH_AMERICA": "North America",
+    "LATAM": "LATAM",
+}
+
+# Explicit text restriction patterns sorted longest-first for unambiguous matching
+_GEO_PHRASE_ALTERNATION = "|".join(
+    re.escape(alias).replace(r"\ ", r"\s+")
+    for alias in sorted(
+        (a for a in GEO_ALIAS_TO_CODE if a not in ("worldwide", "anywhere", "global", "work from anywhere", "any location")),
+        key=len,
+        reverse=True,
+    )
+)
+
+GEO_ONLY_PATTERN = re.compile(
+    rf"\b(?P<geo>{_GEO_PHRASE_ALTERNATION})\s+only\b",
+    re.IGNORECASE,
+)
+GEO_REMOTE_TAG_PATTERN = re.compile(
+    rf"\bremote\s*(?:[\(\[\-\–\—\|,/:]\s*|in\s+(?:the\s+)?)(?P<geo>{_GEO_PHRASE_ALTERNATION})\b",
+    re.IGNORECASE,
+)
+GEO_RESIDENCY_PATTERN = re.compile(
+    rf"\b(?:must\s+(?:reside|be\s+located|be\s+based|live)\s+in|authorized\s+to\s+work\s+in|open\s+only\s+to\s+(?:candidates|applicants|residents)\s+in|residents\s+of)\s+(?:the\s+)?(?P<geo>{_GEO_PHRASE_ALTERNATION})\b",
+    re.IGNORECASE,
+)
+GEO_WORK_AUTH_US_PATTERN = re.compile(
+    r"\b(?:u\.?s\.?\s+work\s+authorization\s+required|must\s+be\s+a\s+u\.?s\.?\s+citizen|u\.?s\.?\s+citizens?\s+only)\b",
+    re.IGNORECASE,
+)
+GEO_WORLDWIDE_PATTERN = re.compile(
+    r"\b(?:worldwide|work\s+from\s+anywhere|remote\s*[\(\-\–\|,]\s*(?:worldwide|global|anywhere)|anywhere\s+in\s+the\s+world)\b",
+    re.IGNORECASE,
+)
+JSON_LD_SCRIPT_PATTERN = re.compile(
+    r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>([\s\S]*?)</script>',
+    re.IGNORECASE,
+)
+
+# Per-run cache for live remote posting geo-restriction checks: url -> (restricted_codes, label)
+_REMOTE_GEO_CACHE: dict[str, tuple[set[str], str]] = {}
+
 VALID_THROUGH_PATTERN = re.compile(
     r'"validThrough"\s*:\s*"(\d{4}-\d{2}-\d{2})',
     re.IGNORECASE,
@@ -1809,8 +1991,353 @@ _LINKEDIN_SCRAPE_CACHE: dict[tuple[str, str, str], list[dict[str, str]]] = {}
 
 
 def clear_scrape_cache() -> None:
-    """Reset the shared per-run LinkedIn scrape cache."""
+    """Reset the shared per-run LinkedIn scrape cache and remote geo-check cache."""
     _LINKEDIN_SCRAPE_CACHE.clear()
+    _REMOTE_GEO_CACHE.clear()
+
+
+def _normalize_geo_token(text: str) -> str:
+    """Map a single country/city/macro-region string to a canonical geo code, or ''."""
+    cleaned = re.sub(r"\s+", " ", (text or "").strip().lower()).strip(".,;:()[]{}")
+    if not cleaned:
+        return ""
+    if cleaned in GEO_ALIAS_TO_CODE:
+        return GEO_ALIAS_TO_CODE[cleaned]
+    for alias in sorted(GEO_ALIAS_TO_CODE, key=len, reverse=True):
+        if len(alias) <= 2:
+            if re.search(rf"\b{re.escape(alias)}\b", cleaned):
+                return GEO_ALIAS_TO_CODE[alias]
+        elif re.search(rf"\b{re.escape(alias)}\b", cleaned):
+            return GEO_ALIAS_TO_CODE[alias]
+    return ""
+
+
+def extract_profile_allowed_geos(profile: SearchProfile) -> set[str]:
+    """Derive the set of canonical country/region codes allowed by a user's configured locations."""
+    allowed: set[str] = set()
+    for region, hubs in (profile.locations or {}).items():
+        reg_clean = str(region or "").strip()
+        if reg_clean.lower() != "remote":
+            code = _normalize_geo_token(reg_clean)
+            if code and code != "WORLDWIDE":
+                allowed.add(code)
+                if code in MACRO_GEO_EXPANSION:
+                    allowed.update(MACRO_GEO_EXPANSION[code])
+        for hub in hubs or []:
+            hub_str = str(hub or "").strip()
+            for part in re.split(r"[/,;()\-]+", hub_str):
+                token = part.strip()
+                if not token:
+                    continue
+                code = _normalize_geo_token(token)
+                if code and code != "WORLDWIDE":
+                    allowed.add(code)
+                    if code in MACRO_GEO_EXPANSION:
+                        allowed.update(MACRO_GEO_EXPANSION[code])
+    return allowed
+
+
+def is_geo_eligible_for_profile(restricted_geos: set[str], allowed_geos: set[str]) -> bool:
+    """Return True if a remote posting's geo restriction is compatible with the user's configured locations.
+
+    - Unrestricted (`empty`) or `WORLDWIDE` postings are always eligible.
+    - Otherwise, at least one country/macro-region permitted by the posting must overlap `allowed_geos`.
+    """
+    if not restricted_geos or "WORLDWIDE" in restricted_geos:
+        return True
+    if not allowed_geos:
+        return False
+
+    expanded_restricted: set[str] = set()
+    for code in restricted_geos:
+        expanded_restricted.add(code)
+        if code in MACRO_GEO_EXPANSION:
+            expanded_restricted.update(MACRO_GEO_EXPANSION[code])
+    return bool(expanded_restricted & allowed_geos)
+
+
+def _extract_jsonld_applicant_geos(html_body: str) -> set[str]:
+    """Extract canonical geo codes from Schema.org JobPosting `applicantLocationRequirements` JSON-LD."""
+    geos: set[str] = set()
+
+    def _walk(obj: Any) -> None:
+        if isinstance(obj, list):
+            for item in obj:
+                _walk(item)
+            return
+        if not isinstance(obj, dict):
+            return
+        req = obj.get("applicantLocationRequirements")
+        if req is not None:
+            items = req if isinstance(req, list) else [req]
+            for entry in items:
+                raw_name = entry.get("name") if isinstance(entry, dict) else entry
+                if isinstance(raw_name, str) and raw_name.strip():
+                    code = _normalize_geo_token(raw_name)
+                    if code:
+                        geos.add(code)
+        for val in obj.values():
+            if isinstance(val, (dict, list)):
+                _walk(val)
+
+    for match in JSON_LD_SCRIPT_PATTERN.finditer(html_body or ""):
+        raw_json = match.group(1).strip()
+        if not raw_json or "applicantLocationRequirements" not in raw_json:
+            continue
+        try:
+            parsed = json.loads(raw_json)
+            _walk(parsed)
+        except Exception:
+            continue
+    return geos
+
+
+def _extract_text_geo_restrictions(text: str) -> set[str]:
+    """Extract explicit geo-restriction codes from visible posting text or snippet."""
+    cleaned = html.unescape(text or "")
+    geos: set[str] = set()
+
+    if GEO_WORLDWIDE_PATTERN.search(cleaned):
+        geos.add("WORLDWIDE")
+
+    for pat in (GEO_ONLY_PATTERN, GEO_REMOTE_TAG_PATTERN, GEO_RESIDENCY_PATTERN):
+        for match in pat.finditer(cleaned):
+            code = _normalize_geo_token(match.group("geo"))
+            if code:
+                geos.add(code)
+
+    if GEO_WORK_AUTH_US_PATTERN.search(cleaned):
+        geos.add("US")
+
+    # Explicit single-country restriction overrides generic "worldwide" words elsewhere on the page
+    if "WORLDWIDE" in geos and len(geos) > 1:
+        geos.discard("WORLDWIDE")
+    return geos
+
+
+_US_STATE_CODE_RE = re.compile(
+    r",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b"
+)
+
+
+def _extract_structured_location_geo(location_detail: str) -> set[str]:
+    """Extract geo codes from a short structured portal location label (e.g., LinkedIn card location)."""
+    loc = (location_detail or "").strip()
+    if not loc or "unverified remote" in loc.lower():
+        return set()
+    geos = _extract_text_geo_restrictions(loc)
+    if geos:
+        return geos
+    if _US_STATE_CODE_RE.search(loc):
+        return {"US"}
+    code = _normalize_geo_token(loc)
+    if code and code != "WORLDWIDE":
+        return {code}
+    return set()
+
+
+def _format_geo_restriction_label(geos: set[str]) -> str:
+    """Format a concise human-readable geo-eligibility label from canonical codes."""
+    if not geos:
+        return ""
+    if "WORLDWIDE" in geos:
+        return "Worldwide / Global Remote"
+    names = sorted({GEO_CODE_DISPLAY_NAME.get(c, c) for c in geos})
+    if len(names) == 1:
+        return f"{names[0]} only"
+    return ", ".join(names[:3]) + " only"
+
+
+US_SKEWED_REMOTE_HOSTS = ("himalayas.app", "weworkremotely.com", "remotive.com")
+
+
+def _lookup_himalayas_api_geos(apply_url: str, title: str = "") -> tuple[set[str], bool]:
+    """Query Himalayas' official public JSON search API to read exact `locationRestrictions`.
+
+    Returns:
+        `(restricted_geos, verified)` where `verified=True` if the exact posting was found in the API.
+        An empty `locationRestrictions` array in Himalayas means genuinely Worldwide (`{'WORLDWIDE'}`).
+    """
+    target_path = urllib.parse.urlparse(apply_url).path.rstrip("/").lower()
+    if not target_path:
+        return set(), False
+
+    # Derive a concise search term from the title or URL slug
+    slug = target_path.rsplit("/", 1)[-1].replace("-", " ").strip()
+    query_text = re.sub(r"[^a-zA-Z0-9\s]+", " ", (title or slug)).strip()
+    query_words = query_text.split()[:6]
+    if not query_words:
+        return set(), False
+    q_str = " ".join(query_words)
+
+    api_url = f"https://himalayas.app/jobs/api/search?q={urllib.parse.quote(q_str)}"
+    req = urllib.request.Request(
+        api_url,
+        headers={"User-Agent": "JobDigestAgent/2.0", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        jobs = data.get("jobs", []) if isinstance(data, dict) else []
+        for entry in jobs:
+            if not isinstance(entry, dict):
+                continue
+            guid = str(entry.get("guid") or "").strip()
+            app_link = str(entry.get("applicationLink") or "").strip()
+            cand_paths = {
+                urllib.parse.urlparse(guid).path.rstrip("/").lower(),
+                urllib.parse.urlparse(app_link).path.rstrip("/").lower(),
+            }
+            if target_path not in cand_paths:
+                continue
+            restrictions = entry.get("locationRestrictions")
+            if isinstance(restrictions, list):
+                if not restrictions:
+                    return {"WORLDWIDE"}, True
+                codes: set[str] = set()
+                for loc_name in restrictions:
+                    code = _normalize_geo_token(str(loc_name or ""))
+                    if code:
+                        codes.add(code)
+                if codes:
+                    return codes, True
+                # Named restriction not in our alias table (e.g., Brazil / Japan) -> preserve raw country token
+                raw_codes = {str(loc_name).strip().upper() for loc_name in restrictions if str(loc_name).strip()}
+                return raw_codes, True
+    except Exception as exc:
+        logger.debug("Himalayas API geo lookup skipped for %s: %s", apply_url, exc)
+    return set(), False
+
+
+def inspect_remote_posting_geo(
+    apply_url: str,
+    title: str = "",
+    snippet: str = "",
+    location_detail: str = "",
+    fetch_live: bool = True,
+) -> tuple[set[str], str]:
+    """Inspect snippet + official API / live posting page to detect country restrictions on Remote jobs.
+
+    Returns:
+        `(restricted_geos, human_label)` where empty `restricted_geos` means unverified/unknown,
+        `{'WORLDWIDE'}` means verified worldwide, and specific country codes mean restricted to those countries.
+    """
+    combined_quick = f"{title} | {snippet}"
+    quick_geos = _extract_text_geo_restrictions(combined_quick)
+    if not quick_geos:
+        quick_geos = _extract_structured_location_geo(location_detail)
+    if quick_geos and "WORLDWIDE" not in quick_geos:
+        return quick_geos, _format_geo_restriction_label(quick_geos)
+
+    url_norm = (apply_url or "").strip()
+    if not fetch_live or not _is_http_url(url_norm):
+        return quick_geos, _format_geo_restriction_label(quick_geos)
+
+    cache_key = url_norm.split("?")[0].rstrip("/").lower()
+    if cache_key in _REMOTE_GEO_CACHE:
+        cached_geos, cached_label = _REMOTE_GEO_CACHE[cache_key]
+        return set(cached_geos), cached_label
+
+    detected: set[str] = set()
+
+    # 1. For Himalayas.app, use their official public JSON API for exact `locationRestrictions`
+    if "himalayas.app" in cache_key:
+        api_geos, verified = _lookup_himalayas_api_geos(url_norm, title=title)
+        if verified:
+            label = _format_geo_restriction_label(api_geos)
+            _REMOTE_GEO_CACHE[cache_key] = (set(api_geos), label)
+            return api_geos, label
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    try:
+        req = urllib.request.Request(url_norm, headers=headers)
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = resp.read(180_000).decode("utf-8", errors="ignore")
+
+        # 2. Prefer structured Schema.org applicantLocationRequirements if published
+        jsonld_geos = _extract_jsonld_applicant_geos(body)
+        if jsonld_geos:
+            detected = jsonld_geos
+        else:
+            # 3. Strip scripts/styles/tags and scan explicit restriction phrases on the live page
+            visible = re.sub(r"<(script|style)[^>]*>[\s\S]*?</\1>", " ", body, flags=re.IGNORECASE)
+            visible = re.sub(r"<[^>]+>", " ", visible)
+            visible = re.sub(r"\s+", " ", visible)
+            detected = _extract_text_geo_restrictions(visible[:45_000])
+    except Exception as exc:
+        logger.debug("Live remote geo-check skipped for %s: %s", url_norm, exc)
+
+    final_geos = detected or quick_geos
+    label = _format_geo_restriction_label(final_geos)
+    _REMOTE_GEO_CACHE[cache_key] = (set(final_geos), label)
+    return final_geos, label
+
+
+def filter_remote_postings_by_geo(
+    postings: list[dict[str, str]],
+    profile: SearchProfile,
+    fetch_live: bool = True,
+) -> tuple[list[dict[str, str]], int]:
+    """Filter out Remote postings restricted to countries/regions outside the user's configured locations."""
+    allowed_geos = extract_profile_allowed_geos(profile)
+    kept: list[dict[str, str]] = []
+    filtered_out = 0
+
+    for item in postings:
+        is_remote_item = str(item.get("region") or "").strip().lower() == "remote"
+        if not is_remote_item:
+            kept.append(item)
+            continue
+
+        apply_url = str(item.get("apply_url") or "")
+        restricted_geos, geo_label = inspect_remote_posting_geo(
+            apply_url=apply_url,
+            title=item.get("title", ""),
+            snippet=item.get("snippet", ""),
+            location_detail=item.get("location_detail", ""),
+            fetch_live=fetch_live,
+        )
+
+        # Fail-closed on US-skewed remote boards (Himalayas/WWR/Remotive) when country eligibility couldn't be verified
+        # and the user did NOT configure USA in their locations.
+        is_us_skewed_board = any(host in apply_url.lower() for host in US_SKEWED_REMOTE_HOSTS)
+        if not restricted_geos and is_us_skewed_board and "US" not in allowed_geos:
+            filtered_out += 1
+            logger.info(
+                "[%s] Filtered unverified remote-board role '%s' (%s) — could not confirm non-US eligibility.",
+                profile.profile_id,
+                item.get("title", ""),
+                item.get("source", ""),
+            )
+            continue
+
+        if not is_geo_eligible_for_profile(restricted_geos, allowed_geos):
+            filtered_out += 1
+            logger.info(
+                "[%s] Filtered non-eligible Remote role '%s' (%s) — detected '%s' (allowed=%s).",
+                profile.profile_id,
+                item.get("title", ""),
+                item.get("source", ""),
+                geo_label,
+                sorted(allowed_geos) or ["Worldwide-only"],
+            )
+            continue
+
+        updated = dict(item)
+        if geo_label:
+            updated["location_detail"] = f"Remote ({geo_label})"
+            updated["remote_geo_verified"] = geo_label
+        else:
+            updated["location_detail"] = f"Remote (unverified country scope · {item.get('source', 'Web')})"
+        kept.append(updated)
+
+    return kept, filtered_out
 
 
 def _fetch_linkedin_hub_jobs(
@@ -1824,7 +2351,18 @@ def _fetch_linkedin_hub_jobs(
     is_remote = region.strip().lower() == "remote"
     primary_city = hub.split("/")[0].strip()
     country_hint = LINKEDIN_REGION_HINTS.get(region.strip().lower(), region.strip())
-    location_param = "Worldwide" if is_remote else f"{primary_city}, {country_hint}"
+
+    # For Remote hubs, query Worldwide AND any specific country named in the hub label (e.g. "India-Eligible Remote")
+    location_params: list[str] = []
+    if is_remote:
+        hub_geo_code = _normalize_geo_token(hub)
+        if hub_geo_code and hub_geo_code != "WORLDWIDE":
+            country_name = GEO_CODE_DISPLAY_NAME.get(hub_geo_code, "")
+            if country_name:
+                location_params.append(LINKEDIN_REGION_HINTS.get(country_name.lower(), country_name))
+        location_params.append("Worldwide")
+    else:
+        location_params.append(f"{primary_city}, {country_hint}")
 
     queries = search_keywords[:3] if search_keywords else ["Director of IT", "Head of IT"]
     if is_remote:
@@ -1839,37 +2377,38 @@ def _fetch_linkedin_hub_jobs(
         "Accept-Language": "en-US,en;q=0.9",
     }
 
-    for keywords in queries:
-        cache_key = (location_param.lower(), keywords.strip().lower(), "remote" if is_remote else "onsite")
-        if cache_key in cache:
-            for cached_item in cache[cache_key]:
-                copied = dict(cached_item)
-                copied["region"] = region
-                copied["city"] = hub
-                collected.append(copied)
-            continue
+    for location_param in location_params:
+        for keywords in queries:
+            cache_key = (location_param.lower(), keywords.strip().lower(), "remote" if is_remote else "onsite")
+            if cache_key in cache:
+                for cached_item in cache[cache_key]:
+                    copied = dict(cached_item)
+                    copied["region"] = region
+                    copied["city"] = hub
+                    collected.append(copied)
+                continue
 
-        query_params: dict[str, Any] = {
-            "keywords": keywords,
-            "location": location_param,
-            "f_TPR": "r604800",  # Strictly posted within the last 7 days
-            "start": 0,
-        }
-        if is_remote:
-            query_params["f_WT"] = "2"
+            query_params: dict[str, Any] = {
+                "keywords": keywords,
+                "location": location_param,
+                "f_TPR": "r604800",  # Strictly posted within the last 7 days
+                "start": 0,
+            }
+            if is_remote:
+                query_params["f_WT"] = "2"
 
-        url = f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?{urllib.parse.urlencode(query_params)}"
-        req = urllib.request.Request(url, headers=headers)
-        hits: list[dict[str, str]] = []
-        try:
-            with urllib.request.urlopen(req, timeout=12) as resp:
-                body = resp.read().decode("utf-8", errors="ignore")
-            hits = _parse_linkedin_search_html(body, region=region, hub=hub)
-        except Exception as exc:
-            logger.debug("LinkedIn public query skipped for %s (%s): %s", hub, keywords, exc)
-        cache[cache_key] = [dict(h) for h in hits]
-        collected.extend(hits)
-        time.sleep(0.35)
+            url = f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?{urllib.parse.urlencode(query_params)}"
+            req = urllib.request.Request(url, headers=headers)
+            hits: list[dict[str, str]] = []
+            try:
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    body = resp.read().decode("utf-8", errors="ignore")
+                hits = _parse_linkedin_search_html(body, region=region, hub=hub)
+            except Exception as exc:
+                logger.debug("LinkedIn public query skipped for %s (%s): %s", hub, keywords, exc)
+            cache[cache_key] = [dict(h) for h in hits]
+            collected.extend(hits)
+            time.sleep(0.35)
 
     return collected
 
@@ -2091,6 +2630,7 @@ def _detect_portal_source_label(url: str) -> str:
 def build_secondary_portal_queries(profile: SearchProfile) -> list[tuple[str, str, str]]:
     """Build targeted secondary job-portal + direct corporate ATS queries across configured regions & hubs."""
     base_kw = profile.search_keywords[0] if profile.search_keywords else profile.target_roles[:80]
+    allowed_geos = extract_profile_allowed_geos(profile)
     queries: list[tuple[str, str, str]] = []
 
     for region, hubs in profile.locations.items():
@@ -2099,13 +2639,23 @@ def build_secondary_portal_queries(profile: SearchProfile) -> list[tuple[str, st
         reg_key = region.strip().lower()
         clauses = list(REGIONAL_PORTAL_CLAUSES.get(reg_key, DEFAULT_SECONDARY_PORTAL_CLAUSES))
         clauses.append(DIRECT_ATS_PORTAL_CLAUSE)
+        neg_geo_clause = ""
         if reg_key == "remote":
-            hub_clause = '"Remote"'
+            remote_terms = ['"Worldwide"', '"Anywhere"']
+            for cfg_region in profile.locations:
+                if str(cfg_region or "").strip().lower() != "remote":
+                    label = str(cfg_region).strip()
+                    quoted = f'"{label}"'
+                    if quoted not in remote_terms and len(remote_terms) < 5:
+                        remote_terms.append(quoted)
+            hub_clause = " OR ".join(remote_terms)
+            if "US" not in allowed_geos:
+                neg_geo_clause = ' -"United States only" -"US only" -"USA only"'
         else:
             hub_clause = " OR ".join(f'"{h.split("/")[0].strip()}"' for h in hubs[:3])
 
         for portal_clause in clauses:
-            q = f"({base_kw}) ({hub_clause}) {portal_clause}"
+            q = f"({base_kw}) ({hub_clause}) {portal_clause}{neg_geo_clause}"
             queries.append((region, hubs[0], q))
 
     return queries
@@ -2137,16 +2687,22 @@ def _fetch_secondary_portal_jobs(profile: SearchProfile) -> list[dict[str, str]]
                     lower_href = href.lower()
                     if not any(domain in lower_href for domain in TRUSTED_JOB_DOMAINS):
                         continue
-                    if "/vacancies/?" in lower_href or "-jobs-in-" in lower_href:
+                    if "/vacancies/?" in lower_href or "-jobs-in-" in lower_href or lower_href.endswith("/salaries"):
                         continue
                     portal_label = _detect_portal_source_label(href)
+                    is_remote_region = region.strip().lower() == "remote"
+                    loc_detail = (
+                        f"Unverified Remote ({portal_label})"
+                        if is_remote_region
+                        else f"{default_hub}, {region}"
+                    )
                     results_out.append(
                         {
                             "title": title,
                             "organization": "",
                             "region": region,
                             "city": default_hub,
-                            "location_detail": f"{default_hub}, {region}",
+                            "location_detail": loc_detail,
                             "posted_freshness": f"Last 7 days · {portal_label}",
                             "apply_url": href,
                             "snippet": snippet[:350],
@@ -2212,14 +2768,16 @@ def collect_live_web_postings(
 
     unique_postings.sort(key=_priority_rank)
     capped = unique_postings[:MAX_CANDIDATES_FOR_LLM]
+    verified_capped, geo_filtered = filter_remote_postings_by_geo(capped, profile, fetch_live=True)
     logger.info(
-        "[%s] Collected %d raw postings (%d unique unseen); sending top %d to Gemini.",
+        "[%s] Collected %d raw postings (%d unique unseen); filtered %d geo-restricted remote; sending %d to Gemini.",
         profile.profile_id,
         len(raw_postings),
         len(unique_postings),
-        len(capped),
+        geo_filtered,
+        len(verified_capped),
     )
-    return capped
+    return verified_capped
 
 
 # ---------------------------------------------------------------------------
@@ -2274,6 +2832,10 @@ Do NOT invent, hallucinate, or fabricate job postings or URLs. Only include real
    - {profile.core_domain_profile}
 3. **Negative Domain Filters (Score < 40 RED):**
    - {profile.negative_filters or "None specified."}
+4. **Strict Remote Geo-Eligibility Rule (CRITICAL — Score < 40 RED):**
+   - Never assume a `Remote` job is Worldwide/India/UAE eligible just because it was collected under a Remote search.
+   - If the posting title, snippet, `location_detail`, or salary/work-auth notes indicate a country/region restriction (e.g., "United States only", "US only", "UAE only", "UK only", "Canada only", "EU only", "North America only", "LATAM only", or requiring US/UK/EU work authorization) that is NOT listed in the Active Target Locations above, you MUST score it `< 40` (RED / Low Relevance) and explicitly note the geo-restriction in `reason`.
+   - For qualifying Remote roles, set `city` to the verified remote eligibility (e.g., "Worldwide Remote", "India-Eligible Remote", or "UAE Remote") rather than blindly copying an unverified label.
 
 ## AUTOMATED 4-TIER SCORING RUBRIC (0 to 100)
 Assign an integer `match_score` (0–100) and deterministic `flag`:

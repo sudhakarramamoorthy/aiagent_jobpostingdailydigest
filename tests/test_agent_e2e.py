@@ -904,6 +904,98 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
         self.assertEqual(agent._detect_portal_source_label("https://careers-acme.icims.com/jobs/123/job"), "iCIMS")
         self.assertEqual(agent._detect_portal_source_label("https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=123"), "Oracle Taleo")
 
+    def test_dynamic_remote_geo_eligibility_filter_for_us_uae_india_worldwide(self) -> None:
+        # User 1: India + UAE + Remote (NO USA)
+        prof_in_uae = agent.SearchProfile(
+            profile_id="p_in_uae",
+            profile_name="India + UAE Exec",
+            recipients=["usera@gmail.com"],
+            locations={
+                "India": ["Bengaluru", "Chennai"],
+                "UAE": ["Dubai"],
+                "Remote": ["Global / India-Eligible Remote"],
+            },
+        )
+        # User 2: India + Remote ONLY (NO UAE, NO USA)
+        prof_in_only = agent.SearchProfile(
+            profile_id="p_in_only",
+            profile_name="India Only Exec",
+            recipients=["userb@gmail.com"],
+            locations={
+                "India": ["Bengaluru"],
+                "Remote": ["Global / Remote"],
+            },
+        )
+        # User 3: USA + Remote
+        prof_us = agent.SearchProfile(
+            profile_id="p_us",
+            profile_name="US Exec",
+            recipients=["userc@gmail.com"],
+            locations={
+                "USA": ["New York"],
+                "Remote": ["Global / Remote"],
+            },
+        )
+
+        # Verify JSON-LD applicantLocationRequirements parsing (like Himalayas/Greenhouse)
+        himalayas_html = (
+            '<html><head><script type="application/ld+json">'
+            '{"@type":"JobPosting","title":"Senior Director, Retail",'
+            '"applicantLocationRequirements":{"@type":"Country","name":"United States"}}'
+            "</script></head><body><span>United States only</span></body></html>"
+        )
+        self.assertEqual(agent._extract_jsonld_applicant_geos(himalayas_html), {"US"})
+        self.assertEqual(agent._extract_text_geo_restrictions("Senior Director - UAE only"), {"AE"})
+        self.assertEqual(agent._extract_text_geo_restrictions("Remote (Worldwide)"), {"WORLDWIDE"})
+
+        sample_postings = [
+            {
+                "title": "Senior Director, Retail",
+                "organization": "Syndigo",
+                "region": "Remote",
+                "city": "Global / India-Eligible Remote",
+                "location_detail": "Unverified Remote (Himalayas)",
+                "snippet": "Senior Director, Retail at Syndigo — United States only",
+                "apply_url": "https://himalayas.app/companies/syndigo/jobs/senior-director-retail",
+                "source": "Himalayas",
+            },
+            {
+                "title": "Head of IT",
+                "organization": "GulfCorp",
+                "region": "Remote",
+                "city": "Global / Remote",
+                "location_detail": "Unverified Remote (Himalayas)",
+                "snippet": "Head of IT — UAE only",
+                "apply_url": "https://himalayas.app/companies/gulfcorp/jobs/head-of-it",
+                "source": "Himalayas",
+            },
+            {
+                "title": "VP Engineering",
+                "organization": "GlobalTech",
+                "region": "Remote",
+                "city": "Global / Remote",
+                "location_detail": "Unverified Remote (Remotive)",
+                "snippet": "VP Engineering — Work from anywhere / Worldwide",
+                "apply_url": "https://remotive.com/remote-jobs/vp-eng",
+                "source": "Remotive",
+            },
+        ]
+
+        # India + UAE user: drops US-only, keeps UAE-only + Worldwide
+        kept_in_uae, dropped_in_uae = agent.filter_remote_postings_by_geo(sample_postings, prof_in_uae, fetch_live=False)
+        self.assertEqual(dropped_in_uae, 1)
+        self.assertEqual([j["organization"] for j in kept_in_uae], ["GulfCorp", "GlobalTech"])
+
+        # India-only user: drops BOTH US-only AND UAE-only, keeps Worldwide
+        kept_in_only, dropped_in_only = agent.filter_remote_postings_by_geo(sample_postings, prof_in_only, fetch_live=False)
+        self.assertEqual(dropped_in_only, 2)
+        self.assertEqual([j["organization"] for j in kept_in_only], ["GlobalTech"])
+
+        # US user: drops UAE-only, keeps US-only + Worldwide
+        kept_us, dropped_us = agent.filter_remote_postings_by_geo(sample_postings, prof_us, fetch_live=False)
+        self.assertEqual(dropped_us, 1)
+        self.assertEqual([j["organization"] for j in kept_us], ["Syndigo", "GlobalTech"])
+
 
 if __name__ == "__main__":
     unittest.main()
