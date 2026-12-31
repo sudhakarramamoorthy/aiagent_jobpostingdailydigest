@@ -459,6 +459,127 @@ LANG_OPTIONAL_CUE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# ---------------------------------------------------------------------------
+# Citizenship / Nationality / Localization Quota Filter (Multi-Tenant Safe)
+# ---------------------------------------------------------------------------
+
+NATIONALITY_ALIAS_TO_CODE: dict[str, str] = {
+    "saudi": "SA",
+    "saudi arabia": "SA",
+    "saudi arabian": "SA",
+    "ksa": "SA",
+    "emirati": "AE",
+    "uae": "AE",
+    "united arab emirates": "AE",
+    "qatari": "QA",
+    "qatar": "QA",
+    "kuwaiti": "KW",
+    "kuwait": "KW",
+    "omani": "OM",
+    "oman": "OM",
+    "bahraini": "BH",
+    "bahrain": "BH",
+    "gcc": "GCC",
+    "us": "US",
+    "u.s.": "US",
+    "usa": "US",
+    "american": "US",
+    "united states": "US",
+    "uk": "UK",
+    "british": "UK",
+    "united kingdom": "UK",
+    "swiss": "CH",
+    "switzerland": "CH",
+    "eu": "EU",
+    "europe": "EU",
+    "european": "EU",
+    "germany": "DE",
+    "german": "DE",
+    "netherlands": "NL",
+    "dutch": "NL",
+    "france": "FR",
+    "french": "FR",
+    "austria": "AT",
+    "austrian": "AT",
+    "belgium": "BE",
+    "belgian": "BE",
+    "luxembourg": "LU",
+    "ireland": "IE",
+    "irish": "IE",
+    "spain": "ES",
+    "spanish": "ES",
+    "italy": "IT",
+    "italian": "IT",
+    "poland": "PL",
+    "polish": "PL",
+    "portugal": "PT",
+    "portuguese": "PT",
+    "sweden": "SE",
+    "swedish": "SE",
+    "singapore": "SG",
+    "singaporean": "SG",
+    "australian": "AU",
+    "australia": "AU",
+    "canadian": "CA",
+    "canada": "CA",
+    "indian": "IN",
+    "india": "IN",
+}
+
+_NAT_ALTERNATION = "|".join(
+    re.escape(k).replace(r"\ ", r"\s+")
+    for k in sorted(NATIONALITY_ALIAS_TO_CODE, key=len, reverse=True)
+)
+
+# Dedicated GCC nationalization quota programs & explicit national/citizen-only patterns
+CITIZEN_QUOTA_PROGRAM_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:saudization|saudisation|nitaqat\s+(?:role|position|hire|requirement))\b", re.IGNORECASE), "Saudi Nationals Only (Saudization)"),
+    (re.compile(r"\b(?:emiratization|emiratisation|nafis\s+(?:program|programme|eligible|only)|khulasat\s+al\s+qaid|uae\s+family\s+book)\b", re.IGNORECASE), "UAE Nationals Only (Emiratisation)"),
+    (re.compile(r"\b(?:qatarization|qatarisation)\b", re.IGNORECASE), "Qatari Nationals Only (Qatarization)"),
+    (re.compile(r"\b(?:omanization|omanisation)\b", re.IGNORECASE), "Omani Nationals Only (Omanization)"),
+    (re.compile(r"\b(?:kuwaitization|kuwaitisation)\b", re.IGNORECASE), "Kuwaiti Nationals Only (Kuwaitization)"),
+    (re.compile(r"\b(?:bahrainization|bahrainisation)\b", re.IGNORECASE), "Bahraini Nationals Only (Bahrainization)"),
+)
+
+CITIZEN_NATIONAL_PATTERNS = (
+    # "<Country/Demonym> national(s) / citizen(s) only" or "(Saudi Nationals)"
+    re.compile(
+        rf"\b(?P<nat>{_NAT_ALTERNATION})\s+(?:nationals?|citizens?)\s*(?:only|preferred\s+only|required|mandatory|\)|\]|$)",
+        re.IGNORECASE,
+    ),
+    # "for / open to / exclusively for / must be <Country/Demonym> national(s)/citizen(s)"
+    re.compile(
+        rf"\b(?:exclusively\s+for|strictly\s+for|only\s+for|open\s+(?:only\s+)?to|for|must\s+be\s+(?:an?\s+)?)(?P<nat>{_NAT_ALTERNATION})\s+(?:nationals?|citizens?)\b",
+        re.IGNORECASE,
+    ),
+    # "Saudi only" / "Emirati only" / "Qatari only" / "GCC nationals only"
+    re.compile(
+        r"\b(?P<nat>saudis?|emiratis?|qataris?|kuwaitis?|omanis?|bahrainis?)\s+only\b",
+        re.IGNORECASE,
+    ),
+    # "must hold <Country/Demonym> citizenship / nationality"
+    re.compile(
+        rf"\b(?:must\s+hold|requires?|holding)\s+(?:an?\s+)?(?P<nat>{_NAT_ALTERNATION})\s+(?:citizenship|nationality|passport)\b",
+        re.IGNORECASE,
+    ),
+)
+
+GENERIC_CITIZEN_ONLY_RE = re.compile(
+    r"\b(?:citizens?\s+only|nationals?\s+only|local\s+nationals?\s+only|local\s+citizens?\s+only|country\s+nationals?\s+only|citizenship\s+(?:is\s+)?(?:required|mandatory|a\s+must))\b",
+    re.IGNORECASE,
+)
+
+# "Local only" / "Locals only" / "Local talent only" — in GCC/international hubs means citizen/national-only
+LOCAL_ONLY_EXPAT_HUB_RE = re.compile(
+    r"\b(?:locals?\s+only|local\s+talent\s+only|local\s+candidates?\s+only|only\s+locals?|local\s+hire\s+only|for\s+locals?\s+only)\b",
+    re.IGNORECASE,
+)
+
+LOCAL_ONLY_CITIZEN_REGIONS = {
+    "saudi arabia", "ksa", "uae", "united arab emirates", "qatar", "kuwait", "oman", "bahrain",
+    "middle east", "gcc", "switzerland", "luxembourg", "austria", "singapore",
+}
+
 VALID_THROUGH_PATTERN = re.compile(
     r'"validThrough"\s*:\s*"(\d{4}-\d{2}-\d{2})',
     re.IGNORECASE,
@@ -2590,6 +2711,172 @@ def filter_postings_by_mandatory_language(
     return kept, filtered_out
 
 
+def extract_profile_declared_nationalities(profile: SearchProfile) -> set[str]:
+    """Return any nationality/citizenship codes explicitly declared by the user in their profile."""
+    blob = " ".join(
+        [
+            profile.target_roles or "",
+            profile.core_domain_profile or "",
+            " ".join(profile.search_keywords or []),
+        ]
+    ).lower()
+    declared: set[str] = set()
+    for alias, code in NATIONALITY_ALIAS_TO_CODE.items():
+        if re.search(rf"\b{re.escape(alias)}\s+(?:national|citizen|passport)\b", blob):
+            declared.add(code)
+    return declared
+
+
+CITIZEN_EXCL_ALLOW_RE = re.compile(r"\[Allow\s+Citizen/Local-Only\]", re.IGNORECASE)
+CITIZEN_EXCL_ENABLE_RE = re.compile(
+    r"\[Exclude\s+Foreign\s+Citizen/Local-Only(?:;\s*Home:\s*(?P<home>[^\]]+))?\]",
+    re.IGNORECASE,
+)
+
+HOME_COUNTRY_TO_CODES: dict[str, set[str]] = {
+    "india": {"IN"},
+    "uae": {"AE"},
+    "united arab emirates": {"AE"},
+    "saudi arabia": {"SA"},
+    "ksa": {"SA"},
+    "usa": {"US"},
+    "us": {"US"},
+    "united states": {"US"},
+    "uk": {"UK"},
+    "united kingdom": {"UK"},
+    "singapore": {"SG"},
+    "australia": {"AU"},
+    "eu": {"EU", "DE", "NL", "FR", "CH", "AT", "BE", "LU", "IE", "ES", "IT", "PT", "PL", "SE"},
+    "europe": {"EU", "DE", "NL", "FR", "CH", "AT", "BE", "LU", "IE", "ES", "IT", "PT", "PL", "SE"},
+    "other": set(),
+}
+
+
+def parse_citizenship_exclusion_config(profile: SearchProfile) -> tuple[bool, set[str], str]:
+    """Parse per-criteria Citizen/Local-Only exclusion setting and Home Country from `negative_filters`.
+
+    Returns:
+        `(enabled, allowed_home_codes, home_label)`.
+        - Enabled by default with Home = India unless `[Allow Citizen/Local-Only]` is set.
+        - Also honors any nationality explicitly declared in `target_roles` / `core_domain_profile`.
+    """
+    neg = str(profile.negative_filters or "")
+    if CITIZEN_EXCL_ALLOW_RE.search(neg):
+        return False, set(), ""
+
+    home_label = "India"
+    home_codes: set[str] = {"IN"}
+    m = CITIZEN_EXCL_ENABLE_RE.search(neg)
+    if m and m.group("home"):
+        raw_home = m.group("home").strip()
+        home_label = raw_home
+        home_codes = set(HOME_COUNTRY_TO_CODES.get(raw_home.lower(), set()))
+        if not home_codes and raw_home.lower() != "other":
+            mapped = NATIONALITY_ALIAS_TO_CODE.get(raw_home.lower())
+            if mapped:
+                home_codes = {mapped}
+
+    # Union with any nationality explicitly declared positively in profile text
+    home_codes.update(extract_profile_declared_nationalities(profile))
+    return True, home_codes, home_label
+
+
+def detect_citizenship_restriction(
+    title: str = "",
+    body_text: str = "",
+    region: str = "",
+) -> tuple[str, str]:
+    """Detect whether a posting is restricted to citizens/nationals of a country (e.g., Saudi/UAE nationals, Local only).
+
+    Returns:
+        `(restriction_code, human_label)` or `('', '')` if open to international/expat applicants.
+    """
+    combined = html.unescape(f"{title or ''}\n{body_text or ''}")
+    if not combined.strip():
+        return "", ""
+
+    reg_low = str(region or "").strip().lower()
+    region_code = NATIONALITY_ALIAS_TO_CODE.get(reg_low, "")
+
+    # 1. Explicit GCC nationalization quota programs (Saudization, Emiratisation, Qatarization, etc.)
+    for pat, label in CITIZEN_QUOTA_PROGRAM_PATTERNS:
+        if pat.search(combined):
+            code = "SA" if "Saudi" in label else "AE" if "UAE" in label else "QA" if "Qatari" in label else "OM" if "Omani" in label else "KW" if "Kuwaiti" in label else "BH"
+            return code, label
+
+    # 2. Explicit "<Country/Demonym> Nationals/Citizens Only" phrases
+    for pat in CITIZEN_NATIONAL_PATTERNS:
+        m = pat.search(combined)
+        if not m:
+            continue
+        raw_nat = m.group("nat").strip().lower().rstrip("s")
+        code = NATIONALITY_ALIAS_TO_CODE.get(raw_nat) or NATIONALITY_ALIAS_TO_CODE.get(m.group("nat").strip().lower(), region_code or "LOCAL")
+        pretty = m.group("nat").strip().title()
+        return code, f"{pretty} Nationals/Citizens Only"
+
+    # 3. Generic "Citizens only" / "Nationals only" / "Local nationals only"
+    gm = GENERIC_CITIZEN_ONLY_RE.search(combined)
+    if gm:
+        return region_code or "LOCAL", f"Citizens/Nationals Only ({gm.group(0).strip()})"
+
+    # 4. "Local only" / "Locals only" / "Local candidates only" — mapped to the posting's region code
+    #    so Home Country postings (e.g., India for an India citizen) remain allowed while foreign ones are excluded!
+    lm = LOCAL_ONLY_EXPAT_HUB_RE.search(combined)
+    if lm:
+        if reg_low in LOCAL_ONLY_CITIZEN_REGIONS or not reg_low:
+            reg_label = region.strip() or "Country"
+            return region_code or "LOCAL", f"{reg_label} — Local/Citizens Only ({lm.group(0).strip()})"
+        if region_code:
+            return region_code, f"{region.strip()} — Local Candidates Only ({lm.group(0).strip()})"
+
+    return "", ""
+
+
+def filter_postings_by_citizenship_restriction(
+    postings: list[dict[str, str]],
+    profile: SearchProfile,
+    fetch_live: bool = True,
+) -> tuple[list[dict[str, str]], int]:
+    """Filter out foreign citizen/local-only postings according to the criteria's exclusion setting & Home Country."""
+    enabled, home_codes, home_label = parse_citizenship_exclusion_config(profile)
+    if not enabled:
+        return list(postings), 0
+
+    kept: list[dict[str, str]] = []
+    filtered_out = 0
+
+    for item in postings:
+        title = str(item.get("title") or "")
+        snippet = str(item.get("snippet") or "")
+        region = str(item.get("region") or "")
+        apply_url = str(item.get("apply_url") or "")
+
+        # 1. Fast check on title + snippet
+        code, label = detect_citizenship_restriction(title=title, body_text=snippet, region=region)
+
+        # 2. Reuse cached or live posting page text (zero extra HTTP calls when already fetched)
+        if not code and fetch_live and _is_http_url(apply_url):
+            page_text = _fetch_posting_visible_text(apply_url, title=title)
+            if page_text:
+                code, label = detect_citizenship_restriction(title=title, body_text=page_text, region=region)
+
+        if code and code not in home_codes:
+            filtered_out += 1
+            logger.info(
+                "[%s] Filtered foreign citizen/local-only role '%s' (%s) — %s (home=%s).",
+                profile.profile_id,
+                title,
+                item.get("source", ""),
+                label,
+                home_label or "None",
+            )
+            continue
+
+        kept.append(item)
+
+    return kept, filtered_out
+
+
 def _fetch_linkedin_hub_jobs(
     region: str,
     hub: str,
@@ -3020,13 +3307,15 @@ def collect_live_web_postings(
     capped = unique_postings[:MAX_CANDIDATES_FOR_LLM]
     verified_capped, geo_filtered = filter_remote_postings_by_geo(capped, profile, fetch_live=True)
     verified_capped, lang_filtered = filter_postings_by_mandatory_language(verified_capped, profile, fetch_live=True)
+    verified_capped, citizen_filtered = filter_postings_by_citizenship_restriction(verified_capped, profile, fetch_live=True)
     logger.info(
-        "[%s] Collected %d raw postings (%d unique unseen); filtered %d geo-restricted remote & %d mandatory-language; sending %d to Gemini.",
+        "[%s] Collected %d raw postings (%d unique unseen); filtered %d geo-restricted remote, %d mandatory-language, %d citizen/local-only; sending %d to Gemini.",
         profile.profile_id,
         len(raw_postings),
         len(unique_postings),
         geo_filtered,
         lang_filtered,
+        citizen_filtered,
         len(verified_capped),
     )
     return verified_capped
@@ -3071,6 +3360,23 @@ Evaluate ONLY the real postings listed below. Do NOT invent, fabricate, or alter
 Search live job postings posted within the last 7 days across LinkedIn, Indeed, Naukri, Naukrigulf, Bayt, Michael Page, Robert Walters, Jobs.ch, Jobs.lu, and corporate career portals.
 Do NOT invent, hallucinate, or fabricate job postings or URLs. Only include real postings verified via Google Search results."""
 
+    citizen_excl_enabled, _, citizen_home_label = parse_citizenship_exclusion_config(profile)
+    citizen_rule_block = ""
+    if citizen_excl_enabled:
+        home_note = (
+            f"Candidate's Home Country / Citizenship is **{citizen_home_label}** (keep {citizen_home_label} citizen/local postings). "
+            if citizen_home_label and citizen_home_label.lower() != "other"
+            else ""
+        )
+        citizen_rule_block = (
+            "\n6. **Foreign Citizen / Nationality / Local-Only Exclusion (CRITICAL — Score < 40 RED):**\n"
+            f"   - {home_note}Any posting restricted to citizens or local nationals of another country "
+            '(e.g., "Saudi Nationals only", "Saudization", "Local only" / "Locals only" in Saudi/UAE/GCC, '
+            '"UAE Nationals / Emiratisation / Nafis", "Qatari Nationals / Qatarization", "Omanization", '
+            '"Kuwaitization", "GCC Nationals only", "US/UK/Swiss/EU/Singapore Citizens only") '
+            "MUST be scored `< 40` (RED / Low Relevance) with the citizenship restriction stated in `reason`."
+        )
+
     return f"""{source_section}
 
 ## ACTIVE TARGET LOCATIONS (ONLY mark roles as GREEN/ORANGE if located in these regions/cities or eligible Remote):
@@ -3089,7 +3395,7 @@ Do NOT invent, hallucinate, or fabricate job postings or URLs. Only include real
    - If the posting title, snippet, `location_detail`, or salary/work-auth notes indicate a country/region restriction (e.g., "United States only", "US only", "UAE only", "UK only", "Canada only", "EU only", "North America only", "LATAM only", or requiring US/UK/EU work authorization) that is NOT listed in the Active Target Locations above, you MUST score it `< 40` (RED / Low Relevance) and explicitly note the geo-restriction in `reason`.
    - For qualifying Remote roles, set `city` to the verified remote eligibility (e.g., "Worldwide Remote", "India-Eligible Remote", or "UAE Remote") rather than blindly copying an unverified label.
 5. **Mandatory Local-Language Filter (CRITICAL — Score < 40 RED):**
-   - Unless the Target Roles or Core Domain Profile explicitly requests a non-English language, any posting requiring mandatory/fluent/native non-English local language (e.g., "Arabic language is a must", "Dutch is mandatory", "Fluent German/French/Spanish required", bilingual local-language requirement, or job titles/descriptions requiring non-English fluency) MUST be scored `< 40` (RED / Low Relevance) with the language requirement stated in `reason`. Optional mentions ("Arabic is a plus", "German preferred") are acceptable.
+   - Unless the Target Roles or Core Domain Profile explicitly requests a non-English language, any posting requiring mandatory/fluent/native non-English local language (e.g., "Arabic language is a must", "Dutch is mandatory", "Fluent German/French/Spanish required", bilingual local-language requirement, or job titles/descriptions requiring non-English fluency) MUST be scored `< 40` (RED / Low Relevance) with the language requirement stated in `reason`. Optional mentions ("Arabic is a plus", "German preferred") are acceptable.{citizen_rule_block}
 
 ## AUTOMATED 4-TIER SCORING RUBRIC (0 to 100)
 Assign an integer `match_score` (0–100) and deterministic `flag`:

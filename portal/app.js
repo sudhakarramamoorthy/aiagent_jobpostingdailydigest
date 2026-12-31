@@ -929,6 +929,44 @@
     return "INR";
   }
 
+  const CITIZEN_EXCL_TAG_RE = /\s*\[(?:Exclude Foreign Citizen\/Local-Only(?:;\s*Home:\s*([^\]]+))?|Allow Citizen\/Local-Only)\]\s*/gi;
+
+  function parseCitizenExclusionFromNegFilters(rawNeg) {
+    const text = String(rawNeg || "");
+    let excludeCitizen = true;
+    let homeCountry = "India";
+    if (/\[Allow Citizen\/Local-Only\]/i.test(text)) {
+      excludeCitizen = false;
+    } else {
+      const m = text.match(/\[Exclude Foreign Citizen\/Local-Only(?:;\s*Home:\s*([^\]]+))?\]/i);
+      if (m) {
+        excludeCitizen = true;
+        if (m[1] && m[1].trim()) homeCountry = m[1].trim();
+      }
+    }
+    const cleanText = text.replace(CITIZEN_EXCL_TAG_RE, " ").replace(/\s{2,}/g, " ").replace(/^;\s*|;\s*$/g, "").trim();
+    return { excludeCitizen, homeCountry, cleanText };
+  }
+
+  function composeNegFiltersWithCitizenExclusion(cleanNeg, excludeCitizen, homeCountry) {
+    const base = String(cleanNeg || "").replace(CITIZEN_EXCL_TAG_RE, " ").trim();
+    const tag = excludeCitizen
+      ? `[Exclude Foreign Citizen/Local-Only; Home: ${(homeCountry || "India").trim()}]`
+      : "[Allow Citizen/Local-Only]";
+    return base ? `${base}; ${tag}` : tag;
+  }
+
+  function updateCitizenExclusionControlState() {
+    const cb = document.getElementById("c_exclude_citizen_only");
+    const sel = document.getElementById("c_home_country");
+    const lbl = document.getElementById("c_exclude_citizen_label");
+    if (!cb || !sel || !lbl) return;
+    sel.disabled = !cb.checked;
+    lbl.textContent = cb.checked
+      ? "Exclude foreign citizen / local-only jobs"
+      : "Disabled — Include citizen / local-only jobs";
+  }
+
   function resolveCompFormatValue(rawFormat) {
     return COMP_FORMAT_BY_CURRENCY[resolveCompCurrency(rawFormat)] || COMP_FORMAT_BY_CURRENCY.INR;
   }
@@ -954,7 +992,14 @@
     document.getElementById("c_target_roles").value = c.target_roles || "";
     document.getElementById("c_excluded_roles").value = c.excluded_roles || "";
     document.getElementById("c_core_domain").value = c.core_domain_profile || "";
-    document.getElementById("c_negative_filters").value = c.negative_filters || "";
+    const citizenCfg = parseCitizenExclusionFromNegFilters(c.negative_filters || "");
+    document.getElementById("c_negative_filters").value = citizenCfg.cleanText;
+    document.getElementById("c_exclude_citizen_only").checked = citizenCfg.excludeCitizen;
+    const homeSel = document.getElementById("c_home_country");
+    homeSel.value = Array.from(homeSel.options).some((o) => o.value === citizenCfg.homeCountry)
+      ? citizenCfg.homeCountry
+      : "India";
+    updateCitizenExclusionControlState();
     document.getElementById("c_keywords").value = c.search_keywords || "";
     const resolvedCompFmt = resolveCompFormatValue(c.comp_format);
     document.getElementById("c_comp_format").value = resolvedCompFmt;
@@ -994,6 +1039,7 @@
       : "Paused — Skipped until reactivated";
   }
   document.getElementById("c_active").addEventListener("change", updateActiveSwitchLabel);
+  document.getElementById("c_exclude_citizen_only").addEventListener("change", updateCitizenExclusionControlState);
   document.getElementById("addLocationRowBtn").addEventListener("click", () => addLocationRow("", "", true));
 
   function selectCriteria(id) {
@@ -1080,7 +1126,11 @@
       target_roles: document.getElementById("c_target_roles").value.trim(),
       excluded_roles: document.getElementById("c_excluded_roles").value.trim(),
       core_domain_profile: document.getElementById("c_core_domain").value.trim(),
-      negative_filters: document.getElementById("c_negative_filters").value.trim(),
+      negative_filters: composeNegFiltersWithCitizenExclusion(
+        document.getElementById("c_negative_filters").value.trim(),
+        document.getElementById("c_exclude_citizen_only").checked,
+        document.getElementById("c_home_country").value
+      ),
       search_keywords: document.getElementById("c_keywords").value.trim(),
       comp_format: document.getElementById("c_comp_format").value.trim(),
       locations,

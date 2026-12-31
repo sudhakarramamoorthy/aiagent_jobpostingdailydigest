@@ -1063,6 +1063,84 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
         self.assertEqual(dropped_ar, 1)
         self.assertEqual([j["organization"] for j in kept_ar], ["DesertRetail", "GlobalRetail"])
 
+    def test_citizenship_and_local_only_restriction_filter(self) -> None:
+        # User from India searching BOTH India + Saudi Arabia + UAE (default Home = India)
+        prof_india_home = agent.SearchProfile(
+            profile_id="p_in_home",
+            profile_name="India + GCC IT Leadership",
+            recipients=["usera@gmail.com"],
+            target_roles="Director, Head of IT, CIO",
+            core_domain_profile="Retail Tech, Omnichannel, ERP",
+            negative_filters="Helpdesk; [Exclude Foreign Citizen/Local-Only; Home: India]",
+            locations={"Saudi Arabia": ["Riyadh"], "UAE": ["Dubai"], "India": ["Bengaluru"]},
+        )
+        # User who explicitly disabled Citizen/Local-Only exclusion
+        prof_allow_all = agent.SearchProfile(
+            profile_id="p_allow",
+            profile_name="No Citizen Exclusion",
+            recipients=["userb@gmail.com"],
+            target_roles="Director, Head of IT",
+            negative_filters="[Allow Citizen/Local-Only]",
+            locations={"Saudi Arabia": ["Riyadh"], "UAE": ["Dubai"]},
+        )
+
+        # Direct detection checks
+        self.assertEqual(agent.detect_citizenship_restriction(body_text="Riyadh role - Local only.", region="Saudi Arabia")[0], "SA")
+        self.assertEqual(agent.detect_citizenship_restriction(body_text="Open to Saudi Nationals only under Saudization.", region="Saudi Arabia")[0], "SA")
+        self.assertEqual(agent.detect_citizenship_restriction(body_text="Emiratisation role for UAE Nationals.", region="UAE")[0], "AE")
+        self.assertEqual(agent.detect_citizenship_restriction(body_text="Bengaluru role - Local candidates only.", region="India")[0], "IN")
+        self.assertEqual(agent.detect_citizenship_restriction(body_text="Must hold US citizenship.", region="USA")[0], "US")
+        self.assertEqual(agent.detect_citizenship_restriction(body_text="Relocation and visa sponsorship provided in Riyadh.", region="Saudi Arabia")[0], "")
+
+        postings = [
+            {
+                "title": "Director of IT (Local Only)",
+                "organization": "RiyadhRetail",
+                "region": "Saudi Arabia",
+                "city": "Riyadh",
+                "snippet": "Riyadh HQ — Local only.",
+                "apply_url": "https://sa.linkedin.com/jobs/view/11",
+                "source": "LinkedIn",
+            },
+            {
+                "title": "Head of Digital — Emiratisation",
+                "organization": "DubaiGroup",
+                "region": "UAE",
+                "city": "Dubai",
+                "snippet": "Open exclusively to UAE Nationals (Nafis program).",
+                "apply_url": "https://ae.linkedin.com/jobs/view/12",
+                "source": "LinkedIn",
+            },
+            {
+                "title": "VP IT — Bengaluru",
+                "organization": "IndiaRetailCo",
+                "region": "India",
+                "city": "Bengaluru",
+                "snippet": "Bengaluru HQ — Indian citizens / local candidates only.",
+                "apply_url": "https://in.linkedin.com/jobs/view/14",
+                "source": "LinkedIn",
+            },
+            {
+                "title": "Group CIO",
+                "organization": "GulfOmnichannel",
+                "region": "Saudi Arabia",
+                "city": "Riyadh",
+                "snippet": "International retail transformation leadership in Riyadh; expats welcome.",
+                "apply_url": "https://sa.linkedin.com/jobs/view/13",
+                "source": "LinkedIn",
+            },
+        ]
+
+        # Home = India: keeps India local role + open Saudi expat role; drops Saudi local-only & UAE Emiratisation
+        kept_in, dropped_in = agent.filter_postings_by_citizenship_restriction(postings, prof_india_home, fetch_live=False)
+        self.assertEqual(dropped_in, 2)
+        self.assertEqual([j["organization"] for j in kept_in], ["IndiaRetailCo", "GulfOmnichannel"])
+
+        # Exclusion disabled: keeps all 4 roles
+        kept_all, dropped_all = agent.filter_postings_by_citizenship_restriction(postings, prof_allow_all, fetch_live=False)
+        self.assertEqual(dropped_all, 0)
+        self.assertEqual(len(kept_all), 4)
+
 
 if __name__ == "__main__":
     unittest.main()
