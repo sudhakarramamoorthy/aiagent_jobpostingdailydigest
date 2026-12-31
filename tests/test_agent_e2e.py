@@ -996,6 +996,73 @@ class TestMultiTenantCloudPipelineAndPurge(unittest.TestCase):
         self.assertEqual(dropped_us, 1)
         self.assertEqual([j["organization"] for j in kept_us], ["Syndigo", "GlobalTech"])
 
+    def test_mandatory_local_language_filter_blocks_must_have_and_keeps_optional(self) -> None:
+        prof_english = agent.SearchProfile(
+            profile_id="p_en",
+            profile_name="Global IT Leadership",
+            recipients=["usera@gmail.com"],
+            target_roles="Director, Head of IT, CIO",
+            core_domain_profile="Retail Tech, ERP, Omnichannel",
+            locations={"UAE": ["Dubai"], "Netherlands": ["Amsterdam"], "India": ["Bengaluru"]},
+        )
+        prof_arabic = agent.SearchProfile(
+            profile_id="p_ar",
+            profile_name="Arabic Speaking Leadership",
+            recipients=["userb@gmail.com"],
+            target_roles="Arabic Speaking Head of IT",
+            core_domain_profile="Retail Tech, ERP",
+            locations={"UAE": ["Dubai"]},
+        )
+
+        # Direct detector checks
+        self.assertEqual(agent.detect_mandatory_local_languages(body_text="Arabic language is a must for this role."), {"Arabic"})
+        self.assertEqual(agent.detect_mandatory_local_languages(body_text="Dutch is mandatory for stakeholder alignment."), {"Dutch"})
+        self.assertEqual(agent.detect_mandatory_local_languages(body_text="Verhandlungssicheres Deutsch erforderlich."), {"German"})
+        self.assertEqual(agent.detect_mandatory_local_languages(title="Arabic Speaking Director of IT"), {"Arabic"})
+        # Optional / nice-to-have mentions must NOT be blocked
+        self.assertEqual(agent.detect_mandatory_local_languages(body_text="Arabic is a plus, English required."), set())
+        self.assertEqual(agent.detect_mandatory_local_languages(body_text="Dutch preferred but not required."), set())
+
+        postings = [
+            {
+                "title": "Head of IT",
+                "organization": "DesertRetail",
+                "region": "UAE",
+                "city": "Dubai",
+                "snippet": "Leading retail group in Dubai. Arabic language is a must.",
+                "apply_url": "https://ae.linkedin.com/jobs/view/1",
+                "source": "LinkedIn",
+            },
+            {
+                "title": "Director of Enterprise Systems",
+                "organization": "BeneluxCorp",
+                "region": "Netherlands",
+                "city": "Amsterdam",
+                "snippet": "Amsterdam HQ. Dutch is mandatory for board communication.",
+                "apply_url": "https://nl.linkedin.com/jobs/view/2",
+                "source": "LinkedIn",
+            },
+            {
+                "title": "Director of Retail Tech",
+                "organization": "GlobalRetail",
+                "region": "UAE",
+                "city": "Dubai",
+                "snippet": "English-first environment; Arabic is a plus.",
+                "apply_url": "https://ae.linkedin.com/jobs/view/3",
+                "source": "LinkedIn",
+            },
+        ]
+
+        # Standard English profile: blocks Arabic-must & Dutch-mandatory, keeps Arabic-is-a-plus
+        kept_en, dropped_en = agent.filter_postings_by_mandatory_language(postings, prof_english, fetch_live=False)
+        self.assertEqual(dropped_en, 2)
+        self.assertEqual([j["organization"] for j in kept_en], ["GlobalRetail"])
+
+        # Arabic-speaking profile: allows Arabic-must, still blocks Dutch-mandatory
+        kept_ar, dropped_ar = agent.filter_postings_by_mandatory_language(postings, prof_arabic, fetch_live=False)
+        self.assertEqual(dropped_ar, 1)
+        self.assertEqual([j["organization"] for j in kept_ar], ["DesertRetail", "GlobalRetail"])
+
 
 if __name__ == "__main__":
     unittest.main()

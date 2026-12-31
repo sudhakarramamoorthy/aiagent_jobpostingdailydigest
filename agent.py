@@ -346,6 +346,118 @@ JSON_LD_SCRIPT_PATTERN = re.compile(
 
 # Per-run cache for live remote posting geo-restriction checks: url -> (restricted_codes, label)
 _REMOTE_GEO_CACHE: dict[str, tuple[set[str], str]] = {}
+# Per-run cache for fetched visible page text (shared between geo + mandatory language checks)
+_POSTING_PAGE_TEXT_CACHE: dict[str, str] = {}
+
+# ---------------------------------------------------------------------------
+# Mandatory Local-Language Dependency Filter (Multi-Tenant Safe)
+# ---------------------------------------------------------------------------
+
+LOCAL_LANGUAGE_ALIASES: dict[str, str] = {
+    "arabic": "Arabic",
+    "dutch": "Dutch",
+    "flemish": "Dutch",
+    "nederlands": "Dutch",
+    "german": "German",
+    "swiss german": "German",
+    "deutsch": "German",
+    "french": "French",
+    "français": "French",
+    "francais": "French",
+    "spanish": "Spanish",
+    "español": "Spanish",
+    "espanol": "Spanish",
+    "italian": "Italian",
+    "italiano": "Italian",
+    "portuguese": "Portuguese",
+    "mandarin": "Mandarin",
+    "cantonese": "Cantonese",
+    "chinese": "Chinese",
+    "japanese": "Japanese",
+    "korean": "Korean",
+    "polish": "Polish",
+    "swedish": "Swedish",
+    "danish": "Danish",
+    "norwegian": "Norwegian",
+    "finnish": "Finnish",
+    "turkish": "Turkish",
+    "russian": "Russian",
+    "czech": "Czech",
+    "hungarian": "Hungarian",
+    "romanian": "Romanian",
+    "hebrew": "Hebrew",
+    "greek": "Greek",
+    "thai": "Thai",
+    "vietnamese": "Vietnamese",
+    "indonesian": "Indonesian",
+    "bahasa": "Indonesian",
+    "malay": "Malay",
+}
+
+_LANG_ALTERNATION = "|".join(
+    re.escape(alias).replace(r"\ ", r"\s+")
+    for alias in sorted(LOCAL_LANGUAGE_ALIASES, key=len, reverse=True)
+)
+
+# Title-level explicit language requirement (e.g. "Arabic Speaking Director", "VP Sales (Dutch)", "Bilingual German")
+LANG_TITLE_PATTERNS = (
+    re.compile(
+        rf"\b(?P<lang>{_LANG_ALTERNATION})[\s\-]+(?:speaking|speaker|fluent|native|bilingual|only)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\b(?:fluent|native|bilingual|mandatory)\s+(?:in\s+)?(?P<lang>{_LANG_ALTERNATION})\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"[\(\[\|/\-]\s*(?P<lang>{_LANG_ALTERNATION})(?:\s+speaking|\s+fluent|\s+required|\s+only)?\s*[\)\]]",
+        re.IGNORECASE,
+    ),
+)
+
+# Body/snippet mandatory language patterns (both before & after the language word)
+LANG_MANDATORY_PATTERNS = (
+    # "<Lang> [language/fluency/proficiency/speaking] [is] [a] must / mandatory / required / essential / compulsory"
+    re.compile(
+        rf"\b(?P<lang>{_LANG_ALTERNATION})(?:\s+(?:language|fluency|proficiency|speaking|speaker|skills?))?\s+(?:is\s+|are\s+)?(?:a\s+|an\s+|strictly\s+|absolutely\s+)?(?:must|mandatory|required|essential|compulsory|prerequisite|non[\-\s]?negotiable)\b",
+        re.IGNORECASE,
+    ),
+    # "<Lang> (mandatory / required / fluent / native / C1 / C2 / must)" or "<Lang>: Fluent / Native / Mandatory / C1"
+    re.compile(
+        rf"\b(?P<lang>{_LANG_ALTERNATION})\s*(?:[\(\[:\-–—]\s*)(?:mandatory|required|must|fluent|fluency|native|mother\s+tongue|bilingual|c1|c2|business\s+fluent)\b",
+        re.IGNORECASE,
+    ),
+    # "fluent / native / bilingual / mandatory / must speak / proficient / strong command / C1-C2 [in] <Lang>"
+    re.compile(
+        rf"\b(?:fluent|fluency|native|mother\s+tongue|bilingual|mandatory|must\s+speak|must\s+be\s+fluent|must\s+know|proficient|proficiency|business[\-\s]+(?:level|fluent)|strong\s+command|excellent\s+command|full\s+working\s+proficiency|c1|c2)\s+(?:in\s+|of\s+|speaker\s+of\s+|english\s+(?:and|&)\s+|both\s+english\s+(?:and|&)\s+)?(?P<lang>{_LANG_ALTERNATION})\b",
+        re.IGNORECASE,
+    ),
+    # "native <Lang> speaker" / "fluent <Lang> speaker" / "bilingual <Lang> speaker"
+    re.compile(
+        rf"\b(?:native|fluent|bilingual|mandatory)\s+(?P<lang>{_LANG_ALTERNATION})\s+(?:speaker|speaking|fluency|proficiency|language)\b",
+        re.IGNORECASE,
+    ),
+    # "<Lang> speaking is required/mandatory/must" or "must be <Lang> speaking"
+    re.compile(
+        rf"\b(?:must\s+be\s+(?:an?\s+)?|requires?\s+(?:an?\s+)?)(?P<lang>{_LANG_ALTERNATION})[\s\-]+(?:speaker|speaking|fluent|native)\b",
+        re.IGNORECASE,
+    ),
+)
+
+# Native-language mandatory phrases commonly used in DACH / Benelux / France postings
+NATIVE_MANDATORY_LANG_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:verhandlungssicheres?|flie(?:ß|ss)end(?:es)?|sehr\s+gute)\s+deutsch(?:kenntnisse)?\b", re.IGNORECASE), "German"),
+    (re.compile(r"\b(?:deutsch\s+auf\s+muttersprachlichem\s+niveau|muttersprache\s+deutsch)\b", re.IGNORECASE), "German"),
+    (re.compile(r"\b(?:vloeiend|uitstekende\s+beheersing\s+van\s+(?:de\s+)?)\s*nederlands(?:e\s+taal)?\b", re.IGNORECASE), "Dutch"),
+    (re.compile(r"\b(?:nederlands\s+(?:is\s+)?(?:een\s+)?(?:vereiste|must|verplicht))\b", re.IGNORECASE), "Dutch"),
+    (re.compile(r"\b(?:fran(?:ç|c)ais\s+(?:courant|natif|bilingue|indispensable|exig(?:é|e))|ma(?:î|i)trise\s+(?:parfaite\s+)?du\s+fran(?:ç|c)ais)\b", re.IGNORECASE), "French"),
+)
+
+# Soft/optional qualifiers — if present right next to a match, do NOT treat as mandatory
+LANG_OPTIONAL_CUE_RE = re.compile(
+    r"\b(?:is\s+a\s+plus|as\s+a\s+plus|a\s+plus|preferred|advantage|advantageous|nice\s+to\s+have|desirable|bonus|optional|beneficial|not\s+required|not\s+mandatory|an\s+asset)\b",
+    re.IGNORECASE,
+)
 
 VALID_THROUGH_PATTERN = re.compile(
     r'"validThrough"\s*:\s*"(\d{4}-\d{2}-\d{2})',
@@ -1991,9 +2103,10 @@ _LINKEDIN_SCRAPE_CACHE: dict[tuple[str, str, str], list[dict[str, str]]] = {}
 
 
 def clear_scrape_cache() -> None:
-    """Reset the shared per-run LinkedIn scrape cache and remote geo-check cache."""
+    """Reset the shared per-run LinkedIn scrape cache, remote geo cache, and fetched page cache."""
     _LINKEDIN_SCRAPE_CACHE.clear()
     _REMOTE_GEO_CACHE.clear()
+    _POSTING_PAGE_TEXT_CACHE.clear()
 
 
 def _normalize_geo_token(text: str) -> str:
@@ -2190,6 +2303,14 @@ def _lookup_himalayas_api_geos(apply_url: str, title: str = "") -> tuple[set[str
             }
             if target_path not in cand_paths:
                 continue
+            # Cache description/excerpt text from Himalayas API for mandatory language filtering (zero extra HTTP calls)
+            api_desc = " ".join(
+                str(entry.get(k) or "") for k in ("title", "excerpt", "description") if entry.get(k)
+            )
+            if api_desc.strip():
+                clean_desc = re.sub(r"<[^>]+>", " ", api_desc)
+                clean_desc = re.sub(r"\s+", " ", html.unescape(clean_desc)).strip()
+                _POSTING_PAGE_TEXT_CACHE[apply_url.split("?")[0].rstrip("/").lower()] = clean_desc[:45_000]
             restrictions = entry.get("locationRestrictions")
             if isinstance(restrictions, list):
                 if not restrictions:
@@ -2261,14 +2382,16 @@ def inspect_remote_posting_geo(
             body = resp.read(180_000).decode("utf-8", errors="ignore")
 
         # 2. Prefer structured Schema.org applicantLocationRequirements if published
+        visible = re.sub(r"<(script|style)[^>]*>[\s\S]*?</\1>", " ", body, flags=re.IGNORECASE)
+        visible = re.sub(r"<[^>]+>", " ", visible)
+        visible = re.sub(r"\s+", " ", html.unescape(visible)).strip()
+        _POSTING_PAGE_TEXT_CACHE[cache_key] = visible[:45_000]
+
         jsonld_geos = _extract_jsonld_applicant_geos(body)
         if jsonld_geos:
             detected = jsonld_geos
         else:
-            # 3. Strip scripts/styles/tags and scan explicit restriction phrases on the live page
-            visible = re.sub(r"<(script|style)[^>]*>[\s\S]*?</\1>", " ", body, flags=re.IGNORECASE)
-            visible = re.sub(r"<[^>]+>", " ", visible)
-            visible = re.sub(r"\s+", " ", visible)
+            # 3. Scan explicit restriction phrases on the live page
             detected = _extract_text_geo_restrictions(visible[:45_000])
     except Exception as exc:
         logger.debug("Live remote geo-check skipped for %s: %s", url_norm, exc)
@@ -2336,6 +2459,133 @@ def filter_remote_postings_by_geo(
         else:
             updated["location_detail"] = f"Remote (unverified country scope · {item.get('source', 'Web')})"
         kept.append(updated)
+
+    return kept, filtered_out
+
+
+def extract_profile_requested_languages(profile: SearchProfile) -> set[str]:
+    """Return any non-English languages explicitly requested positively in the user's target profile."""
+    positive_blob = " ".join(
+        [
+            profile.target_roles or "",
+            profile.core_domain_profile or "",
+            " ".join(profile.search_keywords or []),
+        ]
+    ).lower()
+    requested: set[str] = set()
+    for alias, canonical in LOCAL_LANGUAGE_ALIASES.items():
+        if re.search(rf"\b{re.escape(alias)}\b", positive_blob):
+            requested.add(canonical)
+    return requested
+
+
+def detect_mandatory_local_languages(title: str = "", body_text: str = "") -> set[str]:
+    """Detect non-English local languages explicitly required as mandatory/fluent/native.
+
+    Optional/preferred mentions (e.g., 'Arabic is a plus', 'German preferred') are ignored.
+    """
+    found: set[str] = set()
+
+    clean_title = html.unescape(title or "")
+    for pat in LANG_TITLE_PATTERNS:
+        for m in pat.finditer(clean_title):
+            canon = LOCAL_LANGUAGE_ALIASES.get(m.group("lang").strip().lower())
+            if canon:
+                found.add(canon)
+
+    clean_body = html.unescape(body_text or "")
+    if clean_body:
+        for pat in LANG_MANDATORY_PATTERNS:
+            for m in pat.finditer(clean_body):
+                win_start = max(0, m.start() - 25)
+                win_end = min(len(clean_body), m.end() + 45)
+                window = clean_body[win_start:win_end]
+                if LANG_OPTIONAL_CUE_RE.search(window):
+                    continue
+                canon = LOCAL_LANGUAGE_ALIASES.get(m.group("lang").strip().lower())
+                if canon:
+                    found.add(canon)
+
+        for nat_pat, canon_lang in NATIVE_MANDATORY_LANG_PATTERNS:
+            if nat_pat.search(clean_body):
+                found.add(canon_lang)
+
+    return found
+
+
+def _fetch_posting_visible_text(apply_url: str, title: str = "") -> str:
+    """Fetch and cache visible page text for a posting URL (reusing Himalayas API or HTTP cache)."""
+    url_norm = (apply_url or "").strip()
+    if not _is_http_url(url_norm):
+        return ""
+    cache_key = url_norm.split("?")[0].rstrip("/").lower()
+    if cache_key in _POSTING_PAGE_TEXT_CACHE:
+        return _POSTING_PAGE_TEXT_CACHE[cache_key]
+
+    if "himalayas.app" in cache_key:
+        _lookup_himalayas_api_geos(url_norm, title=title)
+        if cache_key in _POSTING_PAGE_TEXT_CACHE:
+            return _POSTING_PAGE_TEXT_CACHE[cache_key]
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    visible = ""
+    try:
+        req = urllib.request.Request(url_norm, headers=headers)
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = resp.read(180_000).decode("utf-8", errors="ignore")
+        visible = re.sub(r"<(script|style)[^>]*>[\s\S]*?</\1>", " ", body, flags=re.IGNORECASE)
+        visible = re.sub(r"<[^>]+>", " ", visible)
+        visible = re.sub(r"\s+", " ", html.unescape(visible)).strip()[:45_000]
+    except Exception as exc:
+        logger.debug("Posting language page fetch skipped for %s: %s", url_norm, exc)
+
+    _POSTING_PAGE_TEXT_CACHE[cache_key] = visible
+    return visible
+
+
+def filter_postings_by_mandatory_language(
+    postings: list[dict[str, str]],
+    profile: SearchProfile,
+    fetch_live: bool = True,
+) -> tuple[list[dict[str, str]], int]:
+    """Filter out postings (onsite or remote) requiring a mandatory non-English local language."""
+    requested_langs = extract_profile_requested_languages(profile)
+    kept: list[dict[str, str]] = []
+    filtered_out = 0
+
+    for item in postings:
+        title = str(item.get("title") or "")
+        snippet = str(item.get("snippet") or "")
+        apply_url = str(item.get("apply_url") or "")
+
+        # 1. Fast check on title + snippet
+        langs = detect_mandatory_local_languages(title=title, body_text=snippet)
+
+        # 2. If not already flagged, check cached or live posting page description
+        if not langs and fetch_live and _is_http_url(apply_url):
+            page_text = _fetch_posting_visible_text(apply_url, title=title)
+            if page_text:
+                langs = detect_mandatory_local_languages(title=title, body_text=page_text)
+
+        disallowed = langs - requested_langs
+        if disallowed:
+            filtered_out += 1
+            logger.info(
+                "[%s] Filtered mandatory local-language role '%s' (%s) — requires %s.",
+                profile.profile_id,
+                title,
+                item.get("source", ""),
+                ", ".join(sorted(disallowed)),
+            )
+            continue
+
+        kept.append(item)
 
     return kept, filtered_out
 
@@ -2769,12 +3019,14 @@ def collect_live_web_postings(
     unique_postings.sort(key=_priority_rank)
     capped = unique_postings[:MAX_CANDIDATES_FOR_LLM]
     verified_capped, geo_filtered = filter_remote_postings_by_geo(capped, profile, fetch_live=True)
+    verified_capped, lang_filtered = filter_postings_by_mandatory_language(verified_capped, profile, fetch_live=True)
     logger.info(
-        "[%s] Collected %d raw postings (%d unique unseen); filtered %d geo-restricted remote; sending %d to Gemini.",
+        "[%s] Collected %d raw postings (%d unique unseen); filtered %d geo-restricted remote & %d mandatory-language; sending %d to Gemini.",
         profile.profile_id,
         len(raw_postings),
         len(unique_postings),
         geo_filtered,
+        lang_filtered,
         len(verified_capped),
     )
     return verified_capped
@@ -2836,6 +3088,8 @@ Do NOT invent, hallucinate, or fabricate job postings or URLs. Only include real
    - Never assume a `Remote` job is Worldwide/India/UAE eligible just because it was collected under a Remote search.
    - If the posting title, snippet, `location_detail`, or salary/work-auth notes indicate a country/region restriction (e.g., "United States only", "US only", "UAE only", "UK only", "Canada only", "EU only", "North America only", "LATAM only", or requiring US/UK/EU work authorization) that is NOT listed in the Active Target Locations above, you MUST score it `< 40` (RED / Low Relevance) and explicitly note the geo-restriction in `reason`.
    - For qualifying Remote roles, set `city` to the verified remote eligibility (e.g., "Worldwide Remote", "India-Eligible Remote", or "UAE Remote") rather than blindly copying an unverified label.
+5. **Mandatory Local-Language Filter (CRITICAL — Score < 40 RED):**
+   - Unless the Target Roles or Core Domain Profile explicitly requests a non-English language, any posting requiring mandatory/fluent/native non-English local language (e.g., "Arabic language is a must", "Dutch is mandatory", "Fluent German/French/Spanish required", bilingual local-language requirement, or job titles/descriptions requiring non-English fluency) MUST be scored `< 40` (RED / Low Relevance) with the language requirement stated in `reason`. Optional mentions ("Arabic is a plus", "German preferred") are acceptable.
 
 ## AUTOMATED 4-TIER SCORING RUBRIC (0 to 100)
 Assign an integer `match_score` (0–100) and deterministic `flag`:
